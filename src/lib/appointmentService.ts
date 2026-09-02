@@ -66,7 +66,7 @@ export async function requestAppointment(
   scheduledAt: string
 ): Promise<Appointment> {
   const newAppointment: Appointment = {
-    id: `apt-${Date.now()}`,
+    id: `apt-${crypto.randomUUID()}`,
     patient_id: patientId,
     clinician_id: clinicianId,
     scheduled_at: scheduledAt,

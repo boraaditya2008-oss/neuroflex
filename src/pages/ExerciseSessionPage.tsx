@@ -20,20 +20,20 @@ import {
   RotateCcw, 
   Zap, 
   ChevronRight,
-  ShieldCheck,
-  Coins,
-  Sparkles,
-  ExternalLink
+  ShieldCheck
 } from 'lucide-react';
 import type { ExerciseType } from '../types';
 import { recordCompletedSession } from '../lib/sessionService';
-import { PaymentGateModal } from '../components/modals/PaymentGateModal';
 import type { MovementAnalysisResult } from '../api/analyzeMovement';
+import { x402Fetch, getX402WalletAddress } from '../lib/x402Client';
+import { WalletConnectPrompt } from '../components/modals/WalletConnectPrompt';
+import { PaymentMethodSelector, type PaymentMethod } from '../components/modals/PaymentMethodSelector';
+import { SESSION_FEE_DISPLAY } from '../lib/wagmiConfig';
 
 // ==============================================================================
 // 1. Math Helper: Standard atan2 3-Point Angle (0 - 180 degrees)
 // ==============================================================================
-export function calculateAngle(
+function calculateAngle(
   a: { x: number; y: number }, 
   b: { x: number; y: number }, 
   c: { x: number; y: number }
@@ -81,11 +81,14 @@ export const ExerciseSessionPage: React.FC = () => {
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [isSavingSession, setIsSavingSession] = useState<boolean>(false);
 
-  // Algorand Pay-Per-Session State
-  const [paymentChallenge, setPaymentChallenge] = useState<any | null>(null);
-  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState<boolean>(false);
+  // Algorand state kept minimal (gate removed — subscription system handles payment)
   const [movementAnalysis, setMovementAnalysis] = useState<MovementAnalysisResult | null>(null);
-  const [verifiedTxnId, setVerifiedTxnId] = useState<string | null>(null);
+
+  // x402 Payment State
+  const [isMethodSelectorOpen, setIsMethodSelectorOpen] = useState(false);
+  const [isWalletPromptOpen, setIsWalletPromptOpen] = useState(false);
+  const [showPaymentToast, setShowPaymentToast] = useState(false);
+
 
   // Tracking telemetry
   const [trackingConfidence, setTrackingConfidence] = useState<number>(0);
@@ -578,41 +581,86 @@ export const ExerciseSessionPage: React.FC = () => {
     };
   };
 
-  const handleFinishSession = async () => {
+  const handleFinishSession = () => {
     console.log('⚡ [ExerciseSession] "Finish Session" button clicked.');
     stopCamera();
     setIsPaused(true);
+    setIsMethodSelectorOpen(true);
+  };
+
+  const processPaymentAndAnalysis = async (method: PaymentMethod) => {
+    setIsMethodSelectorOpen(false);
+
+    if (method === 'web3') {
+      if (!getX402WalletAddress()) {
+        setIsWalletPromptOpen(true);
+        return;
+      }
+      await executeAnalysisCall('web3');
+    } else if (method === 'upi') {
+      const options = {
+        key: 'rzp_test_123', // Dummy test key for prototype
+        amount: 16000, // ₹160 in paise
+        currency: 'INR',
+        name: 'NeuroFlex AI',
+        description: 'Session Analysis Fee',
+        handler: async function (response: any) {
+          console.log('✅ [Razorpay] Payment Success:', response.razorpay_payment_id);
+          await executeAnalysisCall('upi', response.razorpay_payment_id);
+        },
+        prefill: {
+          name: profile?.full_name || user?.email?.split('@')[0] || 'Patient',
+          email: user?.email || 'patient@example.com',
+          contact: '9999999999'
+        },
+        theme: {
+          color: '#0f172a'
+        },
+        modal: {
+          ondismiss: function() {
+            setIsSavingSession(false);
+          }
+        }
+      };
+
+      if ((window as any).Razorpay) {
+        setIsSavingSession(true); // show loader in background
+        const rzp = new (window as any).Razorpay(options);
+        rzp.open();
+      } else {
+        alert('Payment gateway failed to load. Please refresh.');
+      }
+    }
+  };
+
+  const executeAnalysisCall = async (method: 'web3' | 'upi', paymentId?: string) => {
     setIsSavingSession(true);
 
-    const payload = prepareSessionPayload();
-    console.log('⚡ [ExerciseSession] Prepared payload:', payload);
+    const payload = prepareSessionPayload(
+      undefined, 
+      method === 'upi' ? `rzp_${paymentId || Date.now()}` : undefined
+    );
+    
+    console.log(`⚡ [ExerciseSession] Executing analysis (${method}):`, payload);
 
     try {
-      console.log('⚡ [ExerciseSession] Dispatching movement analysis request to /api/rehab/analyze-movement...');
-      const res = await fetch('/api/rehab/analyze-movement', {
+      // x402Fetch transparently intercepts 402 if web3, or passes through if upi
+      const res = await x402Fetch('/api/rehab/analyze-movement', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
-      console.log('⚡ [ExerciseSession] Received response with status:', res.status);
       const data = await res.json();
-      console.log('⚡ [ExerciseSession] Response body parsed:', data);
-
-      if (res.status === 402) {
-        console.log('🔒 [ExerciseSession] 402 Payment Required intercepted. Opening PaymentGateModal.');
-        setPaymentChallenge(data);
-        setIsPaymentModalOpen(true);
-        setIsSavingSession(false);
-        return;
-      }
 
       if (res.ok && data.success && data.analysis) {
-        console.log('✅ [ExerciseSession] Analysis received without 402. Saving session.');
         setMovementAnalysis(data.analysis);
-        setVerifiedTxnId(data.txnId || null);
+        
+        if (method === 'web3') {
+          setShowPaymentToast(true);
+          setTimeout(() => setShowPaymentToast(false), 3000);
+        }
 
-        // Save session telemetry to database
         await recordCompletedSession({
           patientId: payload.patientId,
           prescriptionId: null,
@@ -625,46 +673,48 @@ export const ExerciseSessionPage: React.FC = () => {
         setIsSavingSession(false);
         setIsSummaryOpen(true);
       } else {
-        console.warn('⚠️ [ExerciseSession] Unexpected response or missing data.analysis:', data);
+        console.warn('⚠️ [ExerciseSession] Unexpected response:', data);
         alert('Server returned an unexpected response. Check console logs.');
         setIsSavingSession(false);
       }
-    } catch (err) {
-      console.error('❌ [ExerciseSession] Network or unexpected error during fetch:', err);
-      alert('Failed to connect to /api/rehab/analyze-movement. Check console logs.');
+    } catch (err: any) {
+      console.error('❌ [ExerciseSession] Network error:', err);
+      if (err.message?.includes('payment')) {
+         alert('Payment failed or was rejected. Please try again.');
+      } else {
+         alert('Failed to connect to /api/rehab/analyze-movement. Check console logs.');
+      }
       setIsSavingSession(false);
     }
   };
 
-  const handleResubmitAnalysis = async (sessionId: string, txnId: string) => {
-    const payload = prepareSessionPayload(sessionId, txnId);
-    const res = await fetch('/api/rehab/analyze-movement', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    return { status: res.status, data };
+  // Pay Later — save reps to DB without AI analysis, then go to dashboard
+  const handlePayLater = async () => {
+    setIsMethodSelectorOpen(false);
+    setIsSavingSession(true);
+    console.log('⚡ [ExerciseSession] Pay Later selected — saving session without analysis.');
+
+    const payload = prepareSessionPayload();
+
+    try {
+      await recordCompletedSession({
+        patientId: payload.patientId,
+        prescriptionId: null,
+        exerciseType: payload.exerciseType,
+        startedAt: payload.startedAt,
+        endedAt: payload.endedAt,
+        reps: payload.reps,
+      });
+      console.log('✅ [ExerciseSession] Session saved (pay later). Navigating to dashboard.');
+    } catch (err) {
+      console.warn('⚠️ [ExerciseSession] Could not save session (pay later):', err);
+    } finally {
+      setIsSavingSession(false);
+      navigate('/patient/dashboard?session_recorded=true');
+    }
   };
 
-  const handlePaymentVerified = async (analysis: MovementAnalysisResult, txnId: string) => {
-    setMovementAnalysis(analysis);
-    setVerifiedTxnId(txnId);
 
-    const payload = prepareSessionPayload(analysis.sessionId, txnId);
-
-    // Save session telemetry to database
-    await recordCompletedSession({
-      patientId: payload.patientId,
-      prescriptionId: null,
-      exerciseType: payload.exerciseType,
-      startedAt: payload.startedAt,
-      endedAt: payload.endedAt,
-      reps: payload.reps,
-    });
-
-    setIsSummaryOpen(true);
-  };
 
   // Phase badge styling helper
   const getPhaseBadge = (phase: RepPhase) => {
@@ -1010,22 +1060,11 @@ export const ExerciseSessionPage: React.FC = () => {
             
             {/* Header with On-Chain Verified Badge */}
             <div className="text-center space-y-2">
-              {verifiedTxnId && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-black uppercase tracking-wider">
-                  <Coins className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Algorand Verified (0.005 ALGO)</span>
-                  <a
-                    href={`https://lora.algokit.io/testnet/transaction/${verifiedTxnId}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-emerald-700 hover:text-emerald-950 underline ml-1 inline-flex items-center gap-0.5"
-                    title="View on Algorand Explorer"
-                  >
-                    <span>Txn: {verifiedTxnId.slice(0, 6)}...</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-              )}
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-300 text-xs font-black uppercase tracking-wider">
+                <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Subscription Active</span>
+              </div>
+
 
               <div className="w-16 h-16 rounded-3xl bg-teal-100 text-teal-800 flex items-center justify-center mx-auto border-2 border-teal-300">
                 <CheckCircle2 className="w-10 h-10" />
@@ -1042,7 +1081,7 @@ export const ExerciseSessionPage: React.FC = () => {
                 <div className="flex items-center justify-between border-b border-teal-700/50 pb-4">
                   <div>
                     <span className="text-xs font-extrabold uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-teal-300" /> AI Kinematic Recovery Index
+                      <ShieldCheck className="w-4 h-4 text-teal-300" /> AI Kinematic Recovery Index
                     </span>
                     <h3 className="text-xl font-black text-white mt-0.5">
                       {movementAnalysis.clinicalInsights.headline}
@@ -1175,18 +1214,30 @@ export const ExerciseSessionPage: React.FC = () => {
           </div>
         </div>
       )}
+      <PaymentMethodSelector
+        isOpen={isMethodSelectorOpen}
+        onClose={() => setIsMethodSelectorOpen(false)}
+        onSelect={processPaymentAndAnalysis}
+        onPayLater={handlePayLater}
+      />
 
-      {/* ==================================================================== */}
-      {/* 7. Algorand Testnet Pay-Per-Session Modal */}
-      {/* ==================================================================== */}
-      {isPaymentModalOpen && paymentChallenge && (
-        <PaymentGateModal
-          isOpen={isPaymentModalOpen}
-          onClose={() => setIsPaymentModalOpen(false)}
-          challenge={paymentChallenge}
-          onPaymentVerified={handlePaymentVerified}
-          onResubmitAnalysis={handleResubmitAnalysis}
-        />
+      <WalletConnectPrompt 
+        isOpen={isWalletPromptOpen} 
+        onClose={() => setIsWalletPromptOpen(false)} 
+        onConnected={() => executeAnalysisCall('web3')} 
+      />
+
+      {/* Subtle toast for background payment */}
+      {showPaymentToast && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-bottom-5 fade-in duration-300">
+          <div className="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center border border-emerald-500/30">
+             <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+          </div>
+          <div>
+            <p className="text-sm font-bold">Payment Sent</p>
+            <p className="text-xs text-slate-400">{SESSION_FEE_DISPLAY} sent securely to doctor</p>
+          </div>
+        </div>
       )}
 
     </main>

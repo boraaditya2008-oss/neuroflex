@@ -46,6 +46,7 @@ import {
 import { MessageModal } from '../components/modals/MessageModal';
 import { AppointmentModal } from '../components/modals/AppointmentModal';
 import { ExerciseLaunchModal } from '../components/modals/ExerciseLaunchModal';
+import { PaymentModal } from '../components/modals/PaymentModal';
 
 export const PatientDashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -69,6 +70,7 @@ export const PatientDashboard: React.FC = () => {
   const [isMessageModalOpen, setMessageModalOpen] = useState(false);
   const [isAppointmentModalOpen, setAppointmentModalOpen] = useState(false);
   const [isLaunchModalOpen, setLaunchModalOpen] = useState(false);
+  const [isPaymentModalOpen, setPaymentModalOpen] = useState(false);
   const [reminderDismissed, setReminderDismissed] = useState(false);
 
   // Load clinicians for assign dropdown
@@ -663,7 +665,7 @@ export const PatientDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Action Buttons: Message & Book Appointment */}
+          {/* Action Buttons: Message, Book Appointment, Subscribe */}
           <div className="flex flex-col sm:flex-row gap-3">
             <button
               onClick={() => setMessageModalOpen(true)}
@@ -683,6 +685,16 @@ export const PatientDashboard: React.FC = () => {
             >
               <Calendar className="w-5 h-5" />
               <span>Book Appointment</span>
+            </button>
+            
+            <button
+              onClick={() => setPaymentModalOpen(true)}
+              type="button"
+              className="touch-target px-6 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white text-base font-extrabold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 focus:ring-4 focus:ring-indigo-300 cursor-pointer"
+              aria-label="Subscribe to Continue Care"
+            >
+              <ShieldCheck className="w-5 h-5" />
+              <span>Subscribe to Care</span>
             </button>
           </div>
 
@@ -711,6 +723,13 @@ export const PatientDashboard: React.FC = () => {
         isOpen={isLaunchModalOpen}
         onClose={() => setLaunchModalOpen(false)}
         prescription={prescription}
+      />
+
+      <PaymentModal
+        isOpen={isPaymentModalOpen}
+        onClose={() => setPaymentModalOpen(false)}
+        patientId={effectivePatientId}
+        clinicianId={assignedClinician.id || 'c-001'}
       />
 
     </main>

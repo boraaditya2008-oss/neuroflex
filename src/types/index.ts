@@ -92,3 +92,39 @@ export interface AuthContextType {
   signOut: () => Promise<void>;
   switchDemoUser: (role: UserRole) => void;
 }
+
+export type GatewayType = 'razorpay' | 'stripe' | 'paypal';
+
+export interface DoctorPaymentAccount {
+  id: string;
+  doctor_id: string;
+  gateway: GatewayType;
+  connected_account_id: string;
+  status: 'pending_kyc' | 'active';
+  created_at: string;
+}
+
+export interface Subscription {
+  id: string;
+  patient_id: string;
+  doctor_id: string;
+  gateway: GatewayType;
+  gateway_subscription_id: string;
+  amount: number;
+  commission_percent: number;
+  status: string;
+  current_period_end?: string;
+  created_at: string;
+}
+
+export interface SubscriptionPayment {
+  id: string;
+  subscription_id: string;
+  gateway: GatewayType;
+  gateway_payment_id: string;
+  gross_amount: number;
+  platform_commission: number;
+  doctor_payout_amount: number;
+  status: string;
+  paid_at: string;
+}

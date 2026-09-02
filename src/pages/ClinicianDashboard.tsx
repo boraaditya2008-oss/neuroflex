@@ -718,6 +718,85 @@ export const ClinicianDashboard: React.FC = () => {
         </div>
       </section>
 
+      {/* 5. Payment Accounts Settings */}
+      <section className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-slate-200 shadow-md space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2">
+              <Activity className="w-6 h-6 text-teal-700" /> Payment Accounts
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
+              Connect your payment gateways to receive subscription payouts directly from your patients.
+            </p>
+          </div>
+        </div>
+        
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Stripe Card */}
+          <div className="p-5 border-2 border-slate-200 rounded-2xl flex flex-col items-center text-center gap-3">
+            <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center font-black text-xl">S</div>
+            <h3 className="font-bold text-slate-900">Stripe Connect</h3>
+            <p className="text-xs text-slate-500">Receive payouts directly to your bank account via Stripe.</p>
+            <button
+              onClick={async () => {
+                const res = await fetch('/api/payments/onboard', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ doctorId: clinicianId, gateway: 'stripe' })
+                });
+                const data = await res.json();
+                if (data.url) window.location.href = data.url;
+              }}
+              className="mt-auto w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm transition-colors"
+            >
+              Connect Stripe
+            </button>
+          </div>
+
+          {/* Razorpay Card */}
+          <div className="p-5 border-2 border-slate-200 rounded-2xl flex flex-col items-center text-center gap-3">
+            <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center font-black text-xl">R</div>
+            <h3 className="font-bold text-slate-900">Razorpay Route</h3>
+            <p className="text-xs text-slate-500">Receive payouts in India via Razorpay Route accounts.</p>
+            <button
+              onClick={async () => {
+                const res = await fetch('/api/payments/onboard', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ doctorId: clinicianId, gateway: 'razorpay' })
+                });
+                const data = await res.json();
+                if (data.url) window.location.href = data.url;
+              }}
+              className="mt-auto w-full py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm transition-colors"
+            >
+              Connect Razorpay
+            </button>
+          </div>
+
+          {/* PayPal Card */}
+          <div className="p-5 border-2 border-slate-200 rounded-2xl flex flex-col items-center text-center gap-3">
+            <div className="w-12 h-12 bg-sky-50 text-sky-600 rounded-full flex items-center justify-center font-black text-xl">P</div>
+            <h3 className="font-bold text-slate-900">PayPal Payouts</h3>
+            <p className="text-xs text-slate-500">Receive international payouts directly to your PayPal account.</p>
+            <button
+              onClick={async () => {
+                const res = await fetch('/api/payments/onboard', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ doctorId: clinicianId, gateway: 'paypal' })
+                });
+                const data = await res.json();
+                if (data.url) window.location.href = data.url;
+              }}
+              className="mt-auto w-full py-2 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-sm transition-colors"
+            >
+              Connect PayPal
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Practitioner Connect Message Modal */}
       {isChatOpen && selectedPatient && (
         <MessageModal
