@@ -35,8 +35,8 @@ NeuroFlex is an advanced, AI-powered tele-rehabilitation platform designed speci
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/your-username/therapyy.git
-   cd therapyy
+   git clone https://github.com/boraaditya2008-oss/neuroflex.git
+   cd neuroflex
    ```
 
 2. **Install dependencies:**
