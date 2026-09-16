@@ -1,5 +1,26 @@
 export type UserRole = 'patient' | 'clinician';
-export type ExerciseType = 'knee_extension' | 'shoulder_raise' | 'ankle_mobility' | 'leg_raise';
+
+export type ExerciseType =
+  // Mode A — Angle-based rep counting
+  | 'knee_extension'
+  | 'shoulder_raise'
+  | 'straight_leg_raise'
+  | 'heel_slides'
+  | 'mini_squats'
+  | 'sit_to_stand'
+  | 'calf_raises'
+  | 'ankle_pumps'
+  // Mode B — Trajectory / stability tracking
+  | 'ankle_circles'
+  | 'balance_hold'
+  | 'gait_training'
+  // Mode C — Timer/hold (self-reported)
+  | 'quad_sets'
+  | 'resistance_band'
+  | 'muscle_activation';
+
+/** Determines how a session of this exercise is tracked and recorded. */
+export type TrackingMode = 'angle_rep' | 'trajectory' | 'timer_hold';
 
 export type ConditionCategory = 'stroke' | 'orthopedic' | 'sports_injury' | 'post_surgery';
 
@@ -64,11 +85,18 @@ export interface SessionRep {
   id: string;
   session_id: string;
   rep_number: number;
-  peak_angle: number;
-  min_angle: number;
-  rom_range: number;
+  // Mode A fields (nullable — not applicable to Mode B/C)
+  peak_angle?: number | null;
+  min_angle?: number | null;
+  rom_range?: number | null;
   target_met: boolean;
   compensation_flags?: string[];
+  // Mode B — trajectory / stability
+  hold_duration_seconds?: number | null;
+  stability_score?: number | null;
+  rotation_count?: number | null;
+  // Mode C — timer/hold self-report
+  self_reported?: boolean;
   created_at: string;
 }
 

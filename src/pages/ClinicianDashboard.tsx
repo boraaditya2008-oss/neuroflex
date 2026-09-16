@@ -25,7 +25,8 @@ import {
   CheckCircle2,
   XCircle,
   Users,
-  Video
+  Video,
+  ShieldCheck
 } from 'lucide-react';
 import {
   BarChart,

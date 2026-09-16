@@ -8,7 +8,7 @@ import {
   getInjuryConfig,
   type InjuryConfig
 } from '../lib/injuryConfig';
-import { ConditionCategory, PrimaryInjury } from '../types';
+import type { ConditionCategory, PrimaryInjury } from '../types';
 import {
   ArrowRight,
   CheckCircle2,

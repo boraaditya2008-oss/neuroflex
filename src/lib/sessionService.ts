@@ -4,12 +4,19 @@ import type { Session, SessionRep, ExerciseType, Prescription } from '../types';
 
 export interface CompletedRepData {
   repNumber: number;
-  peakAngle: number;
-  minAngle: number;
-  romRange: number;
+  // Mode A fields
+  peakAngle?: number | null;
+  minAngle?: number | null;
+  romRange?: number | null;
   targetMet: boolean;
   compensationFlags?: string[];
   timestamp?: string;
+  // Mode B fields
+  holdDurationSeconds?: number | null;
+  stabilityScore?: number | null;
+  rotationCount?: number | null;
+  // Mode C flag
+  selfReported?: boolean;
 }
 
 export interface SessionSummaryResult {
@@ -190,11 +197,18 @@ export async function recordCompletedSession(params: {
           const repsToInsert = reps.map((rep) => ({
             session_id: sessionRow.id,
             rep_number: rep.repNumber,
-            peak_angle: rep.peakAngle,
-            min_angle: rep.minAngle,
-            rom_range: rep.romRange,
+            // Mode A (nullable for Mode B/C)
+            peak_angle: rep.peakAngle ?? null,
+            min_angle: rep.minAngle ?? null,
+            rom_range: rep.romRange ?? null,
             target_met: rep.targetMet,
             compensation_flags: rep.compensationFlags || [],
+            // Mode B
+            hold_duration_seconds: rep.holdDurationSeconds ?? null,
+            stability_score: rep.stabilityScore ?? null,
+            rotation_count: rep.rotationCount ?? null,
+            // Mode C
+            self_reported: rep.selfReported ?? false,
           }));
 
           console.log(`⚡ [SessionService] Inserting ${repsToInsert.length} rep records into \`session_reps\` table:`, repsToInsert);
