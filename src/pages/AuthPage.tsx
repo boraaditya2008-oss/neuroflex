@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTranslation } from 'react-i18next';
+import { supabase } from '../lib/supabase';
 import { fetchAvailableClinicians, type ClinicianOption } from '../lib/clinicianService';
 import type { UserRole } from '../types';
 import { 
@@ -26,6 +28,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, profile, signIn, signUp, switchDemoUser, isSupabaseConfigured } = useAuth();
+  const { t } = useTranslation();
 
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   
@@ -41,6 +44,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  // Email verification pending state
+  const [signupVerificationPending, setSignupVerificationPending] = useState(false);
+  const [registeredEmail, setRegisteredEmail] = useState('');
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [resendStatusMsg, setResendStatusMsg] = useState<{ success: boolean; text: string } | null>(null);
+
   // Clinician list for patient onboarding
   const [clinicians, setClinicians] = useState<ClinicianOption[]>([]);
   const [selectedClinicianId, setSelectedClinicianId] = useState<string>('');
@@ -54,8 +63,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     });
   }, []);
 
-  // If already logged in, automatically redirect to appropriate dashboard
+  // If already logged in, automatically redirect to appropriate dashboard (only if verified)
   useEffect(() => {
+    if (user && !user.email_confirmed_at) {
+      navigate('/verify-email', { state: { email: user.email }, replace: true });
+      return;
+    }
     if (user && profile) {
       if (profile.role === 'clinician') {
         navigate('/clinician/dashboard', { replace: true });
@@ -70,6 +83,30 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
       setRole(paramRole);
     }
   }, [paramRole]);
+
+  const handleResendSignupEmail = async () => {
+    if (!registeredEmail) return;
+    setResendingEmail(true);
+    setResendStatusMsg(null);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: registeredEmail,
+        options: {
+          emailRedirectTo: `${window.location.origin}/login`,
+        },
+      });
+      if (error) {
+        setResendStatusMsg({ success: false, text: error.message || 'Failed to resend email.' });
+      } else {
+        setResendStatusMsg({ success: true, text: 'Verification link resent! Please check your inbox and spam folder.' });
+      }
+    } catch (e: any) {
+      setResendStatusMsg({ success: false, text: e.message || 'Network error occurred.' });
+    } finally {
+      setResendingEmail(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,20 +133,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
       if (res.error) {
         setErrorMsg(res.error);
         setLoading(false);
+      } else if (res.needsEmailVerification || isSupabaseConfigured) {
+        // Requirement 1: Show a clear "Check your email to verify your account" screen instead of immediately logging the user in
+        setRegisteredEmail(email.trim());
+        setSignupVerificationPending(true);
+        setLoading(false);
       } else {
-        setSuccessMsg(
-          isSupabaseConfigured 
-            ? 'Account created successfully! Redirecting to your dashboard...'
-            : 'Demo account registered! Redirecting to your dashboard...'
-        );
+        setSuccessMsg('Demo account registered! Redirecting to setup...');
         setTimeout(() => {
-          navigate(role === 'clinician' ? '/clinician/dashboard' : '/patient/dashboard');
+          navigate(role === 'clinician' ? '/clinician/dashboard' : '/patient/onboarding');
         }, 600);
       }
     } else {
       // Login
       const res = await signIn(email.trim(), password, role);
-      if (res.error) {
+      if (res.needsEmailVerification) {
+        navigate('/verify-email', { state: { email: email.trim() } });
+      } else if (res.error) {
         setErrorMsg(res.error);
         setLoading(false);
       } else {
@@ -130,6 +170,93 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
     <div className="min-h-[calc(100vh-80px)] flex items-center justify-center p-4 sm:p-6 lg:p-8">
       <div className="w-full max-w-lg bg-white rounded-3xl border-2 border-slate-200 shadow-xl overflow-hidden">
         
+        {/* Verification Pending Screen (Requirement 1) */}
+        {signupVerificationPending ? (
+          <div className="animate-in fade-in zoom-in-95 duration-200">
+            <div className="p-8 bg-gradient-to-r from-teal-800 to-slate-900 text-white text-center flex flex-col items-center">
+              <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center mb-4 text-teal-300 shadow-inner">
+                <Mail className="w-8 h-8" />
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight">Check Your Email</h1>
+              <p className="text-sm text-teal-100 font-medium mt-1.5 max-w-sm">
+                Verify your email address to activate your rehabilitation portal.
+              </p>
+            </div>
+
+            <div className="p-6 sm:p-8 space-y-6">
+              <div className="bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 text-center">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                  Verification email sent to
+                </span>
+                <span className="text-base font-black text-slate-900 break-all">
+                  {registeredEmail}
+                </span>
+              </div>
+
+              <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
+                <p className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" />
+                  <span>We’ve dispatched a confirmation link to your inbox. Click the link to verify your account.</span>
+                </p>
+                <p className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" />
+                  <span>Once confirmed, you will be able to sign in and begin your guided exercise sessions.</span>
+                </p>
+              </div>
+
+              {resendStatusMsg && (
+                <div
+                  className={`p-4 rounded-2xl text-sm font-semibold flex items-start gap-3 ${
+                    resendStatusMsg.success
+                      ? 'bg-emerald-50 border-2 border-emerald-300 text-emerald-900'
+                      : 'bg-rose-50 border-2 border-rose-300 text-rose-900'
+                  }`}
+                  role="alert"
+                >
+                  {resendStatusMsg.success ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{resendStatusMsg.text}</span>
+                </div>
+              )}
+
+              <div className="space-y-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignupVerificationPending(false);
+                    setMode('login');
+                    setErrorMsg(null);
+                  }}
+                  className="w-full py-3.5 px-6 rounded-2xl bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white font-black text-base shadow-lg shadow-teal-600/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Proceed to Sign In</span>
+                  <ArrowRight className="w-5 h-5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResendSignupEmail}
+                  disabled={resendingEmail}
+                  className="w-full py-3.5 px-6 rounded-2xl border-2 border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {resendingEmail ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-slate-600" />
+                      <span>Resending Verification Link...</span>
+                    </>
+                  ) : (
+                    <span>Resend Verification Email</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+        
         {/* Header Tabs */}
         <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50 text-center">
           <button
@@ -141,7 +268,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            Sign In
+            {t('auth.login_title', 'Sign In')}
           </button>
           <button
             type="button"
@@ -152,7 +279,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            Create Account
+            {t('auth.signup_title', 'Create Account')}
           </button>
         </div>
 
@@ -217,7 +344,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
               role="alert"
             >
               <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-              <div>{errorMsg}</div>
+              <div className="flex-1">
+                <p>{errorMsg}</p>
+                {errorMsg.toLowerCase().includes('email not confirmed') && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/verify-email', { state: { email: email.trim() } })}
+                    className="mt-2 text-xs font-black text-red-700 underline hover:text-red-900 block cursor-pointer"
+                  >
+                    Click here to verify your email address →
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -297,11 +435,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
 
             {/* Email Address */}
             <div>
-              <label 
-                htmlFor="email" 
-                className="block text-sm font-bold text-slate-800 mb-1.5"
-              >
-                Email Address
+              <label htmlFor="email" className="block text-sm font-bold text-slate-700 mb-1.5 ml-1">
+                {t('auth.email', 'Email Address')}
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
@@ -324,11 +459,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
             {/* Password */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label 
-                  htmlFor="password" 
-                  className="block text-sm font-bold text-slate-800"
-                >
-                  Password
+                <label htmlFor="password" className="block text-sm font-bold text-slate-700 mb-1.5 ml-1">
+                  {t('auth.password', 'Password')}
                 </label>
                 <span className="text-xs text-slate-700 font-medium">Min 6 characters</span>
               </div>
@@ -372,11 +504,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
                 {loading ? (
                   <>
                     <Loader2 className="w-6 h-6 animate-spin" />
-                    <span>Please wait...</span>
+                    <span>{t('auth.submit', 'Please wait...')}</span>
                   </>
                 ) : (
                   <>
-                    <span>{mode === 'signup' ? `Sign Up as ${role === 'clinician' ? 'Clinician' : 'Patient'}` : `Sign In as ${role === 'clinician' ? 'Clinician' : 'Patient'}`}</span>
+                    <span>{mode === 'signup' ? t('auth.signup_title', 'Create Account') : t('auth.login_title', 'Sign In')}</span>
                     <ArrowRight className="w-5 h-5 stroke-[2.5]" />
                   </>
                 )}
@@ -411,6 +543,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
           </div>
 
         </div>
+        </>
+      )}
 
       </div>
     </div>

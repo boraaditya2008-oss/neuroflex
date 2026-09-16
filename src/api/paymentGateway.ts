@@ -1,7 +1,7 @@
 import Stripe from 'stripe';
 import Razorpay from 'razorpay';
 import paypal from '@paypal/checkout-server-sdk';
-import { supabase } from '../lib/supabase'; // Assuming supabase client runs with service role in backend
+import { supabase } from '../lib/supabase.ts'; // Assuming supabase client runs with service role in backend
 
 // Initialize SDKs (using dummy keys if env not set for demo purposes)
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_test_123', {

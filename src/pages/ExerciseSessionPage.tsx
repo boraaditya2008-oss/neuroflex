@@ -1,29 +1,35 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { 
-  FilesetResolver, 
-  PoseLandmarker, 
+import { useTranslation } from 'react-i18next';
+import {
+  FilesetResolver,
+  PoseLandmarker,
   DrawingUtils,
 } from '@mediapipe/tasks-vision';
 import type { PoseLandmarkerResult } from '@mediapipe/tasks-vision';
-import { 
-  CameraOff, 
-  ArrowLeft, 
-  Activity, 
-  RefreshCw, 
-  Play, 
-  Pause, 
-  Award, 
-  CheckCircle2, 
-  AlertTriangle, 
-  RotateCcw, 
-  Zap, 
+import {
+  CameraOff,
+  ArrowLeft,
+  Activity,
+  RefreshCw,
+  Play,
+  Pause,
+  Award,
+  CheckCircle2,
+  AlertTriangle,
+  RotateCcw,
+  Zap,
   ChevronRight,
-  ShieldCheck
+  ShieldCheck,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import type { ExerciseType } from '../types';
-import { recordCompletedSession } from '../lib/sessionService';
+import { recordCompletedSession, fetchPatientDashboardStats, type PatientDashboardStats } from '../lib/sessionService';
+import { getInjuryConfig } from '../lib/injuryConfig';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { speechCoach } from '../lib/speechCoach';
 import type { MovementAnalysisResult } from '../api/analyzeMovement';
 import { x402Fetch, getX402WalletAddress } from '../lib/x402Client';
 import { WalletConnectPrompt } from '../components/modals/WalletConnectPrompt';
@@ -34,8 +40,8 @@ import { SESSION_FEE_DISPLAY } from '../lib/wagmiConfig';
 // 1. Math Helper: Standard atan2 3-Point Angle (0 - 180 degrees)
 // ==============================================================================
 function calculateAngle(
-  a: { x: number; y: number }, 
-  b: { x: number; y: number }, 
+  a: { x: number; y: number },
+  b: { x: number; y: number },
   c: { x: number; y: number }
 ): number {
   const radians = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
@@ -62,6 +68,7 @@ export const ExerciseSessionPage: React.FC = () => {
   const navigate = useNavigate();
   const { profile, user } = useAuth();
   const [searchParams] = useSearchParams();
+  const { t, i18n } = useTranslation();
   const initialExercise = (searchParams.get('exercise') as ExerciseType) || 'knee_extension';
 
   // Video & Canvas refs
@@ -85,9 +92,76 @@ export const ExerciseSessionPage: React.FC = () => {
   const [movementAnalysis, setMovementAnalysis] = useState<MovementAnalysisResult | null>(null);
 
   // x402 Payment State
-  const [isMethodSelectorOpen, setIsMethodSelectorOpen] = useState(false);
   const [isWalletPromptOpen, setIsWalletPromptOpen] = useState(false);
+  const [isMethodSelectorOpen, setIsMethodSelectorOpen] = useState(false);
   const [showPaymentToast, setShowPaymentToast] = useState(false);
+  const [prescriptionId, setPrescriptionId] = useState<string | null>(null);
+  const [isUsingDefaultTargets, setIsUsingDefaultTargets] = useState<boolean>(false);
+  const [clinicalLabel, setClinicalLabel] = useState<string>('Exercise Session');
+  const [focalJoint, setFocalJoint] = useState<string>('Joint');
+
+  // Voice Guidance State
+  const [isVoiceGuidanceMuted, setIsVoiceGuidanceMuted] = useState<boolean>(() => {
+    return localStorage.getItem('speechCoachMuted') === 'true';
+  });
+  const hasSpokenInitialRef = useRef(false);
+
+  // Sync speechCoach language
+  useEffect(() => {
+    speechCoach.setLanguage(i18n.language);
+  }, [i18n.language]);
+
+  // Handle Mute/Unmute
+  const toggleMute = () => {
+    speechCoach.setMuted(!isVoiceGuidanceMuted);
+    setIsVoiceGuidanceMuted(!isVoiceGuidanceMuted);
+  };
+
+  useEffect(() => {
+    speechCoach.setMuted(isVoiceGuidanceMuted);
+    localStorage.setItem('speechCoachMuted', String(isVoiceGuidanceMuted));
+  }, [isVoiceGuidanceMuted]);
+
+  // Fetch patient profile and prescription to configure exercise session
+  useEffect(() => {
+    let isMounted = true;
+    const targetUid = user?.id || profile?.id;
+    if (targetUid) {
+      fetchPatientDashboardStats(targetUid).then((stats) => {
+        if (!isMounted) return;
+        const config = getInjuryConfig(stats.primaryInjury);
+        setExerciseType(config.exerciseType);
+        setClinicalLabel(config.clinicalLabel);
+        setFocalJoint(config.focalJoint);
+        
+        // If there's an active prescription, we use its ID.
+        // The stats.prescription will contain the active prescription or defaults.
+        // We can check if it's default by checking if it's 'rx-default'
+        if (stats.prescription && stats.prescription.id !== 'rx-default') {
+          setPrescriptionId(stats.prescription.id);
+          setIsUsingDefaultTargets(false);
+          setThresholds({
+            rest: config.exerciseType === 'knee_extension' || config.exerciseType === 'leg_raise' ? 95 : 35,
+            peak: stats.prescription.target_angle - 5,
+            target: stats.prescription.target_angle,
+            tolerance: 10,
+            name: config.clinicalLabel,
+            focalJoint: config.focalJoint
+          });
+        } else {
+          setIsUsingDefaultTargets(true);
+          setThresholds({
+            rest: config.exerciseType === 'knee_extension' || config.exerciseType === 'leg_raise' ? 95 : 35,
+            peak: config.defaultTargetAngle - 5,
+            target: config.defaultTargetAngle,
+            tolerance: 10,
+            name: config.clinicalLabel,
+            focalJoint: config.focalJoint
+          });
+        }
+      });
+    }
+  }, [user, profile]);
 
 
   // Tracking telemetry
@@ -97,10 +171,10 @@ export const ExerciseSessionPage: React.FC = () => {
   const [fps, setFps] = useState<number>(0);
   const [trackingStatus, setTrackingStatus] = useState<'searching' | 'tracking' | 'poor_visibility'>('searching');
 
-  // Exercise Threshold Configs
-  const thresholds = exerciseType === 'knee_extension' 
-    ? { rest: 95, peak: 155, target: 160, tolerance: 10, name: 'Knee Extension', focalJoint: 'Knee' }
-    : { rest: 35, peak: 140, target: 150, tolerance: 10, name: 'Shoulder Raise', focalJoint: 'Shoulder' };
+  // Exercise Threshold Configs (initialized with defaults, then updated dynamically)
+  const [thresholds, setThresholds] = useState({
+    rest: 95, peak: 155, target: 160, tolerance: 10, name: 'Knee Extension', focalJoint: 'Knee'
+  });
 
   // Rep State Machine Refs
   const repPhaseRef = useRef<RepPhase>('REST');
@@ -240,7 +314,19 @@ export const ExerciseSessionPage: React.FC = () => {
     currentRepPeakAngle.current = 0;
     currentRepMinAngle.current = 999;
     setFormFeedback({ message: 'Exercise changed. Get in position.', type: 'info' });
+
+    const target = newEx === 'knee_extension' ? 160 : 150;
+    speechCoach.speak(`Starting set, target ${target} degrees`, 'normal');
   };
+
+  // Initial trigger for default exercise
+  useEffect(() => {
+    if (modelLoaded && cameraActive && !hasSpokenInitialRef.current) {
+      hasSpokenInitialRef.current = true;
+      const target = exerciseType === 'knee_extension' ? 160 : 150;
+      speechCoach.speak(`Starting set, target ${target} degrees`, 'normal');
+    }
+  }, [modelLoaded, cameraActive, exerciseType]);
 
   // 3. Real-time Detection & State Machine Loop
   const renderLoop = useCallback(() => {
@@ -299,12 +385,12 @@ export const ExerciseSessionPage: React.FC = () => {
             // Draw Base Skeleton Overlay
             const drawingUtils = new DrawingUtils(ctx);
             drawingUtils.drawConnectors(
-              landmarks, 
-              PoseLandmarker.POSE_CONNECTIONS, 
+              landmarks,
+              PoseLandmarker.POSE_CONNECTIONS,
               { color: '#2dd4bf', lineWidth: 4 }
             );
             drawingUtils.drawLandmarks(
-              landmarks, 
+              landmarks,
               { color: '#ffffff', fillColor: '#0d9488', radius: 5, lineWidth: 2 }
             );
 
@@ -322,7 +408,9 @@ export const ExerciseSessionPage: React.FC = () => {
             if (leftHip && rightHip && leftHip.visibility && rightHip.visibility && leftHip.visibility > 0.5 && rightHip.visibility > 0.5) {
               const hipVerticalDiff = Math.abs(leftHip.y - rightHip.y);
               if (hipVerticalDiff > 0.08) {
-                postureCompensationWarning = 'Watch your posture: Keep hips level and avoid leaning.';
+                const msg = t('speech.hips_level', 'Keep your hips level');
+                const spoke = speechCoach.speak(msg, 'normal');
+                setFormFeedback({ message: spoke ? msg : `💬 ${msg}`, type: 'warning' });
               }
             }
 
@@ -333,6 +421,7 @@ export const ExerciseSessionPage: React.FC = () => {
               const shoulderVerticalDiff = Math.abs(leftShoulder.y - rightShoulder.y);
               if (shoulderVerticalDiff > 0.10 && exerciseType === 'shoulder_raise') {
                 postureCompensationWarning = 'Avoid hiking your shoulder. Keep your spine upright.';
+                speechCoach.speak('Keep your spine upright', 'high');
               }
             }
 
@@ -409,8 +498,8 @@ export const ExerciseSessionPage: React.FC = () => {
                 ctx.strokeStyle = '#ffffff';
                 ctx.lineWidth = 3;
                 ctx.stroke();
-              }
-            }
+                       }
+   }
 
             if (measuredAngle > 0) {
               setCurrentAngle(measuredAngle);
@@ -420,7 +509,7 @@ export const ExerciseSessionPage: React.FC = () => {
               // States: REST -> ECCENTRIC -> PEAK_CONTRACTION -> CONCENTRIC -> REST
               // ================================================================
               const currentPhase = repPhaseRef.current;
-              
+
               // Track min / peak angle inside active rep
               if (measuredAngle > currentRepPeakAngle.current) {
                 currentRepPeakAngle.current = measuredAngle;
@@ -448,7 +537,9 @@ export const ExerciseSessionPage: React.FC = () => {
 
                   // Real-time Peak Form Check
                   if (measuredAngle < thresholds.target - thresholds.tolerance) {
-                    setFormFeedback({ message: 'Try to extend further to reach full target!', type: 'warning' });
+                    const msg = t('speech.extend_further', 'Try to extend further');
+                    const spoke = speechCoach.speak(msg, 'high');
+                    setFormFeedback({ message: spoke ? msg : `💬 ${msg}`, type: 'warning' });
                   } else {
                     setFormFeedback({ message: 'Target angle reached! Hold briefly.', type: 'good' });
                   }
@@ -462,7 +553,9 @@ export const ExerciseSessionPage: React.FC = () => {
                 if (measuredAngle < currentRepPeakAngle.current - 12) {
                   repPhaseRef.current = 'CONCENTRIC';
                   setRepPhaseState('CONCENTRIC');
-                  setFormFeedback({ message: 'Lowering under control...', type: 'info' });
+                  const msg = t('speech.rep_complete', 'Repetition complete');
+                  const spoke = speechCoach.speak(msg, 'normal');
+                  setFormFeedback({ message: spoke ? msg : `💬 ${msg}`, type: 'success' });
                 }
               } else if (currentPhase === 'CONCENTRIC') {
                 // In CONCENTRIC: user returns to resting angle threshold
@@ -493,8 +586,12 @@ export const ExerciseSessionPage: React.FC = () => {
                   currentRepPeakAngle.current = 0;
                   currentRepMinAngle.current = 999;
 
+                  speechCoach.speak(`Rep ${newRepNumber} complete`, 'normal');
+
                   if (isTargetMet) {
                     setFormFeedback({ message: `Rep ${newRepNumber} completed! Full target met! 🎉`, type: 'good' });
+                    const praises = ['Great form', 'Nice work', 'Perfect'];
+                    speechCoach.speak(praises[Math.floor(Math.random() * praises.length)], 'normal');
                   } else {
                     setFormFeedback({ message: `Rep ${newRepNumber} logged. Try for a bit more range on next rep!`, type: 'warning' });
                   }
@@ -512,10 +609,10 @@ export const ExerciseSessionPage: React.FC = () => {
                 const badgeText = `${focalJointName}: ${measuredAngle}°`;
                 ctx.font = 'bold 18px "Plus Jakarta Sans", sans-serif';
                 const textWidth = ctx.measureText(badgeText).width;
-                
+
                 const boxX = Math.max(10, Math.min(canvas.width - textWidth - 30, vertexPoint.x + 15));
                 const boxY = Math.max(30, vertexPoint.y - 10);
-                
+
                 ctx.beginPath();
                 ctx.roundRect(boxX - 8, boxY - 22, textWidth + 16, 32, 8);
                 ctx.fill();
@@ -557,7 +654,7 @@ export const ExerciseSessionPage: React.FC = () => {
   const prepareSessionPayload = (sessionId?: string, txnId?: string) => {
     const startedAt = new Date(sessionStartTime).toISOString();
     const endedAt = new Date().toISOString();
-    const patientId = profile?.id || user?.id || 'p-001';
+    const patientId = user?.id || profile?.id || (isSupabaseConfigured ? '' : 'p-001');
 
     const repData = repLogsRef.current.map((r) => ({
       repNumber: r.repNumber,
@@ -583,6 +680,10 @@ export const ExerciseSessionPage: React.FC = () => {
 
   const handleFinishSession = () => {
     console.log('⚡ [ExerciseSession] "Finish Session" button clicked.');
+
+    const targetMetCount = repLogsRef.current.filter(r => r.targetMet).length;
+    speechCoach.speak(`Session complete. You finished ${repCount} reps, ${targetMetCount} met your target angle. Nice work.`, 'high');
+
     stopCamera();
     setIsPaused(true);
     setIsMethodSelectorOpen(true);
@@ -617,7 +718,7 @@ export const ExerciseSessionPage: React.FC = () => {
           color: '#0f172a'
         },
         modal: {
-          ondismiss: function() {
+          ondismiss: function () {
             setIsSavingSession(false);
           }
         }
@@ -637,10 +738,10 @@ export const ExerciseSessionPage: React.FC = () => {
     setIsSavingSession(true);
 
     const payload = prepareSessionPayload(
-      undefined, 
+      undefined,
       method === 'upi' ? `rzp_${paymentId || Date.now()}` : undefined
     );
-    
+
     console.log(`⚡ [ExerciseSession] Executing analysis (${method}):`, payload);
 
     try {
@@ -655,7 +756,7 @@ export const ExerciseSessionPage: React.FC = () => {
 
       if (res.ok && data.success && data.analysis) {
         setMovementAnalysis(data.analysis);
-        
+
         if (method === 'web3') {
           setShowPaymentToast(true);
           setTimeout(() => setShowPaymentToast(false), 3000);
@@ -663,7 +764,7 @@ export const ExerciseSessionPage: React.FC = () => {
 
         await recordCompletedSession({
           patientId: payload.patientId,
-          prescriptionId: null,
+          prescriptionId: prescriptionId || null,
           exerciseType: payload.exerciseType,
           startedAt: payload.startedAt,
           endedAt: payload.endedAt,
@@ -680,9 +781,9 @@ export const ExerciseSessionPage: React.FC = () => {
     } catch (err: any) {
       console.error('❌ [ExerciseSession] Network error:', err);
       if (err.message?.includes('payment')) {
-         alert('Payment failed or was rejected. Please try again.');
+        alert('Payment failed or was rejected. Please try again.');
       } else {
-         alert('Failed to connect to /api/rehab/analyze-movement. Check console logs.');
+        alert('Failed to connect to /api/rehab/analyze-movement. Check console logs.');
       }
       setIsSavingSession(false);
     }
@@ -699,7 +800,7 @@ export const ExerciseSessionPage: React.FC = () => {
     try {
       await recordCompletedSession({
         patientId: payload.patientId,
-        prescriptionId: null,
+        prescriptionId: prescriptionId || null,
         exerciseType: payload.exerciseType,
         startedAt: payload.startedAt,
         endedAt: payload.endedAt,
@@ -733,8 +834,8 @@ export const ExerciseSessionPage: React.FC = () => {
   // Summary Metrics calculations
   const totalReps = repLogs.length;
   const targetMetCount = repLogs.filter(r => r.targetMet).length;
-  const avgPeak = totalReps > 0 
-    ? Math.round(repLogs.reduce((acc, r) => acc + r.peakAngle, 0) / totalReps) 
+  const avgPeak = totalReps > 0
+    ? Math.round(repLogs.reduce((acc, r) => acc + r.peakAngle, 0) / totalReps)
     : 0;
   const sessionDurationSeconds = Math.max(1, Math.round((Date.now() - sessionStartTime) / 1000));
   const sessionMinutes = Math.floor(sessionDurationSeconds / 60);
@@ -742,10 +843,10 @@ export const ExerciseSessionPage: React.FC = () => {
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      
+
       {/* Top Header & Exercise Dropdown */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border-2 border-slate-200 shadow-sm">
-        
+
         <div className="flex items-center gap-3">
           <Link
             to="/patient/dashboard"
@@ -770,18 +871,9 @@ export const ExerciseSessionPage: React.FC = () => {
         {/* Dropdown & Finish Session Button */}
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <label htmlFor="exercise-select" className="text-xs sm:text-sm font-bold text-slate-700 whitespace-nowrap">
-              Exercise:
-            </label>
-            <select
-              id="exercise-select"
-              value={exerciseType}
-              onChange={(e) => handleExerciseChange(e.target.value as ExerciseType)}
-              className="touch-target px-4 py-2.5 bg-teal-50 border-2 border-teal-500 rounded-2xl text-teal-950 font-black text-sm focus:outline-none focus:ring-4 focus:ring-teal-200 cursor-pointer"
-            >
-              <option value="knee_extension">🦵 Knee Extension</option>
-              <option value="shoulder_raise">💪 Shoulder Raise</option>
-            </select>
+            <span className="text-sm font-black text-teal-900 bg-teal-50 px-4 py-2.5 rounded-2xl border-2 border-teal-500">
+              {clinicalLabel}
+            </span>
           </div>
 
           <button
@@ -806,10 +898,10 @@ export const ExerciseSessionPage: React.FC = () => {
 
       {/* Main Vision Stage & Real-time Rep Telemetry */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        
+
         {/* Video & Skeleton Viewport (8 cols) */}
         <div className="lg:col-span-8 bg-slate-950 rounded-3xl overflow-hidden border-4 border-slate-900 shadow-2xl relative aspect-video flex items-center justify-center">
-          
+
           {/* Loading / Permissions Overlay */}
           {modelLoading && (
             <div className="absolute inset-0 z-30 bg-slate-900/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center text-white space-y-3">
@@ -855,13 +947,12 @@ export const ExerciseSessionPage: React.FC = () => {
 
           {/* Top HUD: Tracking status & FPS */}
           <div className="absolute top-4 left-4 z-20 flex items-center gap-2 bg-slate-900/85 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-slate-700 text-white text-xs font-bold shadow-lg">
-            <span className={`w-2.5 h-2.5 rounded-full ${
-              trackingStatus === 'tracking' ? 'bg-emerald-400 animate-pulse' :
+            <span className={`w-2.5 h-2.5 rounded-full ${trackingStatus === 'tracking' ? 'bg-emerald-400 animate-pulse' :
               trackingStatus === 'poor_visibility' ? 'bg-amber-400' : 'bg-red-400'
-            }`} />
+              }`} />
             <span>
               {trackingStatus === 'tracking' ? 'Pose Tracking Active' :
-               trackingStatus === 'poor_visibility' ? 'Partial Visibility' : 'Locating Person...'}
+                trackingStatus === 'poor_visibility' ? 'Partial Visibility' : 'Locating Person...'}
             </span>
             <span className="text-slate-400">|</span>
             <span className="text-teal-300">{fps} FPS</span>
@@ -879,7 +970,7 @@ export const ExerciseSessionPage: React.FC = () => {
             {/* Live Angle Number Display */}
             <div className="bg-slate-900/90 backdrop-blur-md px-5 py-3 rounded-2xl border-2 border-teal-400 text-white shadow-2xl flex flex-col">
               <span className="text-xs font-black text-teal-300 uppercase tracking-wide">
-                Live {thresholds.focalJoint} Angle
+                Live {focalJoint} Angle
               </span>
               <span className="text-4xl sm:text-5xl font-black text-white leading-none mt-1">
                 {currentAngle > 0 ? `${currentAngle}°` : '—'}
@@ -887,6 +978,11 @@ export const ExerciseSessionPage: React.FC = () => {
               <span className="text-[11px] font-bold text-slate-400 mt-1">
                 Target: {thresholds.target}° (±{thresholds.tolerance}°)
               </span>
+              {isUsingDefaultTargets && (
+                <span className="text-[10px] text-amber-300 mt-1">
+                  Using default targets (no custom prescription)
+                </span>
+              )}
             </div>
 
             {/* Live Rep Counter Display */}
@@ -906,6 +1002,15 @@ export const ExerciseSessionPage: React.FC = () => {
           {/* Pause / Resume Controls on Viewport */}
           <div className="absolute bottom-4 right-4 z-20 flex items-center gap-2">
             <button
+              onClick={() => setIsVoiceGuidanceMuted(!isVoiceGuidanceMuted)}
+              type="button"
+              className="touch-target px-4 py-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-slate-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-lg"
+              aria-label={isVoiceGuidanceMuted ? 'Unmute voice guidance' : 'Mute voice guidance'}
+            >
+              {isVoiceGuidanceMuted ? <VolumeX className="w-4 h-4 text-slate-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+              <span className="hidden sm:inline">{isVoiceGuidanceMuted ? 'Muted' : 'Voice On'}</span>
+            </button>
+            <button
               onClick={() => setIsPaused(!isPaused)}
               type="button"
               className="touch-target px-4 py-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-slate-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-lg"
@@ -920,13 +1025,12 @@ export const ExerciseSessionPage: React.FC = () => {
 
         {/* Real-time Feedback, State Machine & Rep Logs Sidebar (4 cols) */}
         <div className="lg:col-span-4 space-y-5">
-          
+
           {/* Real-Time Form-Correction Feedback Cue Card */}
-          <div className={`p-5 rounded-3xl border-2 shadow-md space-y-2 transition-all ${
-            formFeedback.type === 'good' ? 'bg-emerald-50 border-emerald-300 text-emerald-950' :
+          <div className={`p-5 rounded-3xl border-2 shadow-md space-y-2 transition-all ${formFeedback.type === 'good' ? 'bg-emerald-50 border-emerald-300 text-emerald-950' :
             formFeedback.type === 'warning' ? 'bg-amber-50 border-amber-300 text-amber-950' :
-            'bg-sky-50 border-sky-300 text-sky-950'
-          }`}>
+              'bg-sky-50 border-sky-300 text-sky-950'
+            }`}>
             <div className="flex items-center gap-2 font-black text-sm uppercase tracking-wide">
               {formFeedback.type === 'good' && <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />}
               {formFeedback.type === 'warning' && <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />}
@@ -952,24 +1056,20 @@ export const ExerciseSessionPage: React.FC = () => {
 
             {/* 4-Step State Machine Indicator */}
             <div className="grid grid-cols-4 gap-1.5 text-center text-[11px] font-extrabold">
-              <div className={`p-2 rounded-xl border-2 transition-all ${
-                repPhaseState === 'REST' ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-slate-50 text-slate-400 border-slate-200'
-              }`}>
+              <div className={`p-2 rounded-xl border-2 transition-all ${repPhaseState === 'REST' ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-slate-50 text-slate-400 border-slate-200'
+                }`}>
                 1. Rest
               </div>
-              <div className={`p-2 rounded-xl border-2 transition-all ${
-                repPhaseState === 'ECCENTRIC' ? 'bg-sky-600 text-white border-sky-600 shadow-sm animate-pulse' : 'bg-slate-50 text-slate-400 border-slate-200'
-              }`}>
+              <div className={`p-2 rounded-xl border-2 transition-all ${repPhaseState === 'ECCENTRIC' ? 'bg-sky-600 text-white border-sky-600 shadow-sm animate-pulse' : 'bg-slate-50 text-slate-400 border-slate-200'
+                }`}>
                 2. Extend
               </div>
-              <div className={`p-2 rounded-xl border-2 transition-all ${
-                repPhaseState === 'PEAK_CONTRACTION' ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-sm' : 'bg-slate-50 text-slate-400 border-slate-200'
-              }`}>
+              <div className={`p-2 rounded-xl border-2 transition-all ${repPhaseState === 'PEAK_CONTRACTION' ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-sm' : 'bg-slate-50 text-slate-400 border-slate-200'
+                }`}>
                 3. Peak
               </div>
-              <div className={`p-2 rounded-xl border-2 transition-all ${
-                repPhaseState === 'CONCENTRIC' ? 'bg-teal-600 text-white border-teal-600 shadow-sm' : 'bg-slate-50 text-slate-400 border-slate-200'
-              }`}>
+              <div className={`p-2 rounded-xl border-2 transition-all ${repPhaseState === 'CONCENTRIC' ? 'bg-teal-600 text-white border-teal-600 shadow-sm' : 'bg-slate-50 text-slate-400 border-slate-200'
+                }`}>
                 4. Lower
               </div>
             </div>
@@ -981,7 +1081,7 @@ export const ExerciseSessionPage: React.FC = () => {
                 <span>Target: <strong>{thresholds.target}°</strong></span>
               </div>
               <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden border border-slate-200">
-                <div 
+                <div
                   className="h-full bg-teal-600 transition-all duration-150"
                   style={{ width: `${Math.min(100, Math.max(0, (currentAngle / thresholds.target) * 100))}%` }}
                 />
@@ -1010,7 +1110,7 @@ export const ExerciseSessionPage: React.FC = () => {
             ) : (
               <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                 {repLogs.slice().reverse().map((rep) => (
-                  <div 
+                  <div
                     key={rep.repNumber}
                     className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs"
                   >
@@ -1025,9 +1125,8 @@ export const ExerciseSessionPage: React.FC = () => {
                     </div>
 
                     <div className="text-right">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        rep.targetMet ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                      }`}>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${rep.targetMet ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}>
                         {rep.targetMet ? 'Target Met ✓' : 'Below Target'}
                       </span>
                       <span className="text-slate-400 text-[10px] block mt-0.5">{rep.timestamp}</span>
@@ -1057,7 +1156,7 @@ export const ExerciseSessionPage: React.FC = () => {
       {isSummaryOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/75 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border-2 border-slate-200 space-y-6 max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200">
-            
+
             {/* Header with On-Chain Verified Badge */}
             <div className="text-center space-y-2">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-300 text-xs font-black uppercase tracking-wider">
@@ -1221,17 +1320,17 @@ export const ExerciseSessionPage: React.FC = () => {
         onPayLater={handlePayLater}
       />
 
-      <WalletConnectPrompt 
-        isOpen={isWalletPromptOpen} 
-        onClose={() => setIsWalletPromptOpen(false)} 
-        onConnected={() => executeAnalysisCall('web3')} 
+      <WalletConnectPrompt
+        isOpen={isWalletPromptOpen}
+        onClose={() => setIsWalletPromptOpen(false)}
+        onConnected={() => executeAnalysisCall('web3')}
       />
 
       {/* Subtle toast for background payment */}
       {showPaymentToast && (
         <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700 flex items-center gap-3 animate-in slide-in-from-bottom-5 fade-in duration-300">
           <div className="w-8 h-8 rounded-full bg-emerald-500/20 flex items-center justify-center border border-emerald-500/30">
-             <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
           </div>
           <div>
             <p className="text-sm font-bold">Payment Sent</p>

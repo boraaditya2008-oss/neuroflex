@@ -2,6 +2,8 @@ import { supabase, isSupabaseConfigured } from './supabase';
 import { getMockPatients } from './mockData';
 import type { MockPatientDetail } from './mockData';
 import type { ExerciseType } from '../types';
+import { getStartOfCurrentWeek, isValidUuid, getStoredDemoSessions } from './sessionService';
+import { getStoredDemoAccounts } from '../context/AuthContext';
 
 export interface ClinicianOption {
   id: string;
@@ -28,7 +30,7 @@ export async function fetchAvailableClinicians(): Promise<ClinicianOption[]> {
   if (isSupabaseConfigured) {
     try {
       console.log('⚡ [ClinicianService] Fetching available clinicians...');
-      
+
       const { data, error } = await supabase
         .from('profiles')
         .select(`
@@ -138,12 +140,26 @@ export async function fetchClinicianCaseload(clinicianId: string): Promise<MockP
 
   if (isSupabaseConfigured) {
     try {
+      let targetClinicianId = clinicianId;
+      if (!isValidUuid(targetClinicianId)) {
+        const { data: authData } = await supabase.auth.getUser();
+        if (authData?.user?.id && isValidUuid(authData.user.id)) {
+          targetClinicianId = authData.user.id;
+          console.log('⚡ [ClinicianCaseload] Resolved clinicianId from active session:', targetClinicianId);
+        } else {
+          console.warn('⚠️ [ClinicianCaseload] Clinician ID is not a valid UUID:', clinicianId);
+          return [];
+        }
+      }
+
       // Query patients assigned to this clinician
       const { data: assignedPatients, error: patError } = await supabase
         .from('patient_profiles')
         .select(`
           user_id,
           condition,
+          condition_category,
+          primary_injury,
           date_of_birth,
           assigned_clinician_id,
           profile:user_id (
@@ -153,7 +169,7 @@ export async function fetchClinicianCaseload(clinicianId: string): Promise<MockP
             created_at
           )
         `)
-        .eq('assigned_clinician_id', clinicianId);
+        .eq('assigned_clinician_id', targetClinicianId);
 
       console.log('⚡ [ClinicianCaseload] Query result for assigned patients:', {
         count: assignedPatients?.length || 0,
@@ -264,10 +280,19 @@ export async function fetchClinicianCaseload(clinicianId: string): Promise<MockP
               });
             }
 
-            const totalRepsPrescribed = prescription.sets * prescription.reps * (prescription.frequency_per_week || 5);
-            const compliance = totalRepsPrescribed > 0 && romHistory.length > 0
-              ? Math.min(100, Math.round((totalRepsCompleted / totalRepsPrescribed) * 100))
+            // Requirement 5: Weekly adherence calculated identically to patient dashboard
+            const startOfWeek = getStartOfCurrentWeek();
+            const completedSessionsThisWeek = (sessions || []).filter((s: any) => {
+              const d = new Date(s.started_at);
+              return !isNaN(d.getTime()) && d >= startOfWeek;
+            }).length;
+
+            const prescribedSessionsThisWeek = prescription.frequency_per_week || 5;
+            const weeklyAdherence = prescribedSessionsThisWeek > 0
+              ? Math.min(100, Math.round((completedSessionsThisWeek / prescribedSessionsThisWeek) * 100))
               : 0;
+
+            const compliance = weeklyAdherence;
 
             const angleDeviationData = lastRepList.map((r: any) => ({
               repNumber: r.rep_number,
@@ -291,6 +316,8 @@ export async function fetchClinicianCaseload(clinicianId: string): Promise<MockP
               name: patientName,
               email: patientEmail,
               condition: condition,
+              conditionCategory: pat.condition_category || null,
+              primaryInjury: pat.primary_injury || null,
               recoveryStage: romHistory.length > 0 ? `Active (${romHistory.length} Sessions)` : 'Awaiting 1st Session',
               compliance: compliance,
               assignedClinician: {
@@ -319,9 +346,87 @@ export async function fetchClinicianCaseload(clinicianId: string): Promise<MockP
     }
   }
 
-  // Fallback to mock data only for offline demo mode
-  console.log('⚡ [ClinicianCaseload] Using mock caseload fallback (Supabase not configured)');
-  return getMockPatients();
+  // Fallback to mock data and registered demo patients for offline demo mode
+  console.log('⚡ [ClinicianCaseload] Compiling demo caseload with registered demo patients...');
+  const baseMockPatients = getMockPatients();
+
+  try {
+    const demoAccounts = getStoredDemoAccounts().filter(a => a.role === 'patient');
+    const weekStart = getStartOfCurrentWeek();
+
+    const registeredDemoPatients: MockPatientDetail[] = demoAccounts.map((account) => {
+      const demoSessions = getStoredDemoSessions(account.id);
+      const thisWeekSessions = demoSessions.filter(s => new Date(s.startedAt) >= weekStart);
+      const completedSessionsThisWeek = thisWeekSessions.length;
+      const prescribedSessionsThisWeek = 5;
+      const compliance = Math.min(100, Math.round((completedSessionsThisWeek / prescribedSessionsThisWeek) * 100));
+
+      const targetAngle = 110;
+      const romHistory = demoSessions.slice().reverse().map((s, idx) => ({
+        session: `S-${idx + 1}`,
+        date: new Date(s.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+        romAngle: s.avgPeakAngle,
+        targetAngle: targetAngle,
+        targetMet: s.avgPeakAngle >= targetAngle - 5,
+      }));
+
+      const sessionsHistory = demoSessions.map(s => {
+        const exerciseLabel = s.exerciseType === 'knee_extension' ? 'Knee Extension' : 'Shoulder Raise';
+        return {
+          id: s.id,
+          exerciseType: exerciseLabel,
+          date: `Today, ${new Date(s.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          durationMinutes: s.durationMinutes,
+          repsCompleted: s.totalReps,
+          targetReps: 30,
+          avgRom: s.avgPeakAngle,
+          compensationFlags: s.avgPeakAngle >= targetAngle ? ['Target Met', 'Stable posture'] : ['Good Effort'],
+        };
+      });
+
+      return {
+        id: account.id,
+        name: account.full_name || 'Patient ' + account.email.split('@')[0],
+        email: account.email,
+        condition: 'Stroke Rehabilitation — Knee Extension',
+        conditionCategory: 'stroke',
+        primaryInjury: 'stroke_knee',
+        recoveryStage: romHistory.length > 0 ? `Active (${romHistory.length} Sessions)` : 'Awaiting 1st Session',
+        compliance,
+        assignedClinician: {
+          id: clinicianId || 'c-001',
+          name: 'Dr. Sarah Chen, PT',
+          credentials: 'PT, DPT',
+          specialty: 'Neurologic Rehabilitation',
+        },
+        riskAlert: romHistory.length > 0 && compliance < 50 ? {
+          type: 'warning' as const,
+          message: `Adherence dropped to ${compliance}%. Session reminder recommended.`,
+          date: 'Active',
+        } : null,
+        prescription: {
+          id: `rx-${account.id}`,
+          patient_id: account.id,
+          clinician_id: clinicianId || 'c-001',
+          exercise_type: 'knee_extension' as ExerciseType,
+          target_angle: 110,
+          sets: 3,
+          reps: 10,
+          frequency_per_week: 5,
+          notes: 'Focus on full terminal extension with a 2-second isometric pause.',
+          created_at: account.created_at,
+        },
+        romHistory,
+        sessionsHistory,
+        angleDeviationData: [],
+      };
+    });
+
+    return [...registeredDemoPatients, ...baseMockPatients];
+  } catch (err) {
+    console.warn('Error compiling demo caseload:', err);
+    return baseMockPatients;
+  }
 }
 
 /**
@@ -342,7 +447,7 @@ export async function updateClinicianPrescription(
   if (isSupabaseConfigured) {
     try {
       console.log('⚡ [ClinicianService] Updating prescription in Supabase for patient:', patientId);
-      
+
       const { data, error } = await supabase
         .from('prescriptions')
         .insert([

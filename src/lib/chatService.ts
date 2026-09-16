@@ -154,16 +154,11 @@ export function subscribeToMessages(
         event: 'INSERT',
         schema: 'public',
         table: 'messages',
+        filter: `thread_id=eq.${threadId}`,
       },
       (payload) => {
         const msg = payload.new as Message;
-        if (
-          msg.thread_id === threadId ||
-          (msg.sender_id === currentUserId && msg.recipient_id === otherUserId) ||
-          (msg.sender_id === otherUserId && msg.recipient_id === currentUserId)
-        ) {
-          onNewMessage(msg);
-        }
+        onNewMessage(msg);
       }
     )
     .subscribe();

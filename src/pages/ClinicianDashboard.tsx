@@ -1,43 +1,48 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useTranslation } from 'react-i18next';
 import { updatePatientPrescription } from '../lib/mockData';
 import type { MockPatientDetail } from '../lib/mockData';
 import type { ExerciseType, Appointment } from '../types';
 import { fetchClinicianCaseload, updateClinicianPrescription } from '../lib/clinicianService';
-import { 
-  fetchAppointments, 
-  updateAppointmentStatus 
+import { getInjuryConfig } from '../lib/injuryConfig';
+import {
+  fetchAppointments,
+  updateAppointmentStatus
 } from '../lib/appointmentService';
-import { 
-  Stethoscope, 
-  Activity, 
-  AlertTriangle, 
-  Clock, 
-  ChevronRight, 
-  X, 
-  Edit3, 
-  Save, 
+import {
+  Stethoscope,
+  Activity,
+  AlertTriangle,
+  Clock,
+  ChevronRight,
+  X,
+  Edit3,
+  Save,
   Check,
   MessageSquare,
   Calendar,
   CheckCircle2,
   XCircle,
-  Users
+  Users,
+  Video
 } from 'lucide-react';
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  ReferenceLine 
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine
 } from 'recharts';
 import { MessageModal } from '../components/modals/MessageModal';
+import { VideoCallModal } from '../components/modals/VideoCallModal';
 
 export const ClinicianDashboard: React.FC = () => {
-  const { profile, user } = useAuth();
+  const { profile, user, isSupabaseConfigured } = useAuth();
+  const { t } = useTranslation();
   const [patients, setPatients] = useState<MockPatientDetail[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedPatientId, setSelectedPatientId] = useState<string>('');
@@ -45,13 +50,17 @@ export const ClinicianDashboard: React.FC = () => {
 
   // Chat & Appointment state
   const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
+  const [isVideoModalOpen, setVideoModalOpen] = useState<boolean>(false);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
 
-  const clinicianId = profile?.id || user?.id || 'c-001';
+  const resolvedClinicianId = user?.id || profile?.id;
+  const clinicianId = isSupabaseConfigured
+    ? (resolvedClinicianId || '')
+    : (resolvedClinicianId || 'c-001');
 
   // Form State for updating prescription
   const selectedPatient = patients.find(p => p.id === selectedPatientId) || patients[0] || null;
-  
+
   const [formExerciseType, setFormExerciseType] = useState<ExerciseType>('knee_extension');
   const [formTargetAngle, setFormTargetAngle] = useState<number>(110);
   const [formSets, setFormSets] = useState<number>(3);
@@ -62,6 +71,8 @@ export const ClinicianDashboard: React.FC = () => {
 
   // Load real caseload & appointments
   useEffect(() => {
+    if (isSupabaseConfigured && !clinicianId) return;
+
     let isMounted = true;
     setLoading(true);
 
@@ -86,6 +97,7 @@ export const ClinicianDashboard: React.FC = () => {
     });
 
     const handleFocus = () => {
+      if (isSupabaseConfigured && !clinicianId) return;
       fetchClinicianCaseload(clinicianId).then((list) => {
         if (isMounted) {
           setPatients(list);
@@ -100,13 +112,14 @@ export const ClinicianDashboard: React.FC = () => {
       isMounted = false;
       window.removeEventListener('focus', handleFocus);
     };
-  }, [clinicianId]);
+  }, [clinicianId, isSupabaseConfigured]);
 
   // Synchronize form when patient selection changes
   const handleSelectPatient = (patient: MockPatientDetail) => {
     setSelectedPatientId(patient.id);
     setIsDetailOpen(true);
-    setFormExerciseType(patient.prescription.exercise_type);
+    const config = getInjuryConfig(patient.primaryInjury);
+    setFormExerciseType(config.exerciseType);
     setFormTargetAngle(patient.prescription.target_angle);
     setFormSets(patient.prescription.sets);
     setFormReps(patient.prescription.reps);
@@ -155,21 +168,21 @@ export const ClinicianDashboard: React.FC = () => {
         badge: 'bg-emerald-100 text-emerald-900 border-emerald-300',
         text: 'text-emerald-700',
         dot: 'bg-emerald-600',
-        label: 'Optimal',
+        label: t('clinician.optimal', 'Optimal'),
       };
     } else if (compliance >= 50) {
       return {
         badge: 'bg-amber-100 text-amber-900 border-amber-300',
         text: 'text-amber-700',
         dot: 'bg-amber-500',
-        label: 'Moderate',
+        label: t('clinician.moderate', 'Moderate'),
       };
     } else {
       return {
         badge: 'bg-red-100 text-red-900 border-red-300',
         text: 'text-red-700',
         dot: 'bg-red-600',
-        label: 'At Risk',
+        label: t('clinician.at_risk', 'At Risk'),
       };
     }
   };
@@ -178,40 +191,40 @@ export const ClinicianDashboard: React.FC = () => {
     return (
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20 flex flex-col items-center justify-center space-y-4">
         <Activity className="w-10 h-10 text-emerald-600 animate-spin" />
-        <p className="text-slate-600 font-bold text-base">Loading clinician caseload & telemetry...</p>
+        <p className="text-slate-600 font-bold text-base">{t('clinician.loading', 'Loading clinician caseload & telemetry...')}</p>
       </main>
     );
   }
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
-      
+
       {/* Header Banner */}
       <section className="bg-gradient-to-r from-emerald-900 via-teal-950 to-slate-900 rounded-3xl p-6 sm:p-10 text-white shadow-xl border-2 border-emerald-700/40 relative overflow-hidden">
         <div className="absolute -right-12 -bottom-12 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        
+
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 text-xs sm:text-sm font-bold backdrop-blur-sm border border-emerald-400/30">
-              <Stethoscope className="w-4 h-4 text-emerald-300" /> NeuroFlex Clinician Portal
+              <Stethoscope className="w-4 h-4 text-emerald-300" /> {t('clinician.portal_title', 'NeuroFlex Clinician Portal')}
             </div>
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight text-white">
               {profile?.full_name || 'Dr. Sarah Chen, PT, DPT'}
             </h1>
             <p className="text-emerald-100 text-base sm:text-lg font-medium">
-              Stroke Tele-Rehabilitation Caseload & Kinematic Telemetry
+              {t('clinician.subtitle', 'Stroke Tele-Rehabilitation Caseload & Kinematic Telemetry')}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="bg-emerald-950/80 px-4 py-2.5 rounded-2xl border border-emerald-700/60 text-center">
-              <div className="text-xs text-emerald-300 font-bold uppercase">Caseload</div>
-              <div className="text-2xl font-black text-white">{patients.length} Patients</div>
+              <div className="text-xs text-emerald-300 font-bold uppercase">{t('clinician.caseload', 'Caseload')}</div>
+              <div className="text-2xl font-black text-white">{t('clinician.patients_count', { count: patients.length, defaultValue: `{{count}} Patients` })}</div>
             </div>
             <div className="bg-emerald-950/80 px-4 py-2.5 rounded-2xl border border-emerald-700/60 text-center">
-              <div className="text-xs text-amber-300 font-bold uppercase">Risk Alerts</div>
+              <div className="text-xs text-amber-300 font-bold uppercase">{t('clinician.risk_alerts', 'Risk Alerts')}</div>
               <div className="text-2xl font-black text-amber-400">
-                {patients.filter(p => p.riskAlert).length} Active
+                {t('clinician.active_count', { count: patients.filter(p => p.riskAlert).length, defaultValue: '{{count}} Active' })}
               </div>
             </div>
           </div>
@@ -220,18 +233,17 @@ export const ClinicianDashboard: React.FC = () => {
 
       {/* Main Grid: Caseload Table + Patient Detail Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        
+
         {/* Caseload Table Column (5 cols on wide, or full if detail closed) */}
-        <section 
-          className={`bg-white rounded-3xl p-6 sm:p-8 border-2 border-slate-200 shadow-md transition-all ${
-            isDetailOpen ? 'lg:col-span-5' : 'lg:col-span-12'
-          }`}
+        <section
+          className={`bg-white rounded-3xl p-6 sm:p-8 border-2 border-slate-200 shadow-md transition-all ${isDetailOpen ? 'lg:col-span-5' : 'lg:col-span-12'
+            }`}
           aria-label="Patient Caseload"
         >
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h2 className="text-2xl font-black text-slate-900">Patient Caseload</h2>
-              <p className="text-slate-500 text-xs sm:text-sm font-medium">Select a patient to inspect telemetry and update prescription</p>
+              <h2 className="text-2xl font-black text-slate-900">{t('clinician.caseload_title', 'Patient Caseload')}</h2>
+              <p className="text-slate-500 text-xs sm:text-sm font-medium">{t('clinician.select_patient', 'Select a patient to inspect telemetry and update prescription')}</p>
             </div>
           </div>
 
@@ -239,11 +251,10 @@ export const ClinicianDashboard: React.FC = () => {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b-2 border-slate-200 text-xs font-black uppercase text-slate-500 tracking-wider">
-                  <th className="py-3 px-3">Patient</th>
-                  <th className="py-3 px-3">Compliance</th>
-                  <th className="py-3 px-3">Recovery Stage</th>
-                  <th className="py-3 px-3 text-center">Alert</th>
-                  <th className="py-3 px-2 text-right"></th>
+                  <th className="pb-3 px-3">{t('clinician.patient_header', 'Patient')}</th>
+                  <th className="pb-3 px-3">{t('clinician.status_header', 'Status')}</th>
+                  <th className="pb-3 px-3 hidden sm:table-cell">{t('clinician.adherence_header', 'Adherence')}</th>
+                  <th className="pb-3 px-3 hidden sm:table-cell text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -261,23 +272,25 @@ export const ClinicianDashboard: React.FC = () => {
                   patients.map((p) => {
                     const style = getComplianceColor(p.compliance);
                     const isSelected = selectedPatient?.id === p.id && isDetailOpen;
-                    
+
                     return (
-                      <tr 
+                      <tr
                         key={p.id}
                         onClick={() => handleSelectPatient(p)}
-                        className={`cursor-pointer transition-all ${
-                          isSelected 
-                            ? 'bg-emerald-50/90 font-bold border-l-4 border-l-emerald-600' 
+                        className={`cursor-pointer transition-all ${isSelected
+                            ? 'bg-emerald-50/90 font-bold border-l-4 border-l-emerald-600'
                             : 'hover:bg-slate-50/80 font-medium'
-                        }`}
+                          }`}
                       >
                         <td className="py-4 px-3">
                           <div className="font-extrabold text-slate-900 text-sm sm:text-base leading-tight">
                             {p.name}
                           </div>
-                          <div className="text-xs text-slate-500 font-medium truncate max-w-[120px]">
-                            {p.condition}
+                          <div className="text-xs text-slate-500 font-medium truncate max-w-full">
+                            <span className="inline-flex items-center gap-1.5 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                              <ShieldCheck className="w-3 h-3" />
+                              {getInjuryConfig(p.primaryInjury).badgeLabel}
+                            </span>
                           </div>
                         </td>
 
@@ -294,7 +307,7 @@ export const ClinicianDashboard: React.FC = () => {
 
                         <td className="py-4 px-3 text-center">
                           {p.riskAlert ? (
-                            <div 
+                            <div
                               className="inline-flex items-center justify-center p-1.5 rounded-xl bg-amber-100 text-amber-800 border border-amber-300"
                               title={p.riskAlert.message}
                             >
@@ -320,7 +333,7 @@ export const ClinicianDashboard: React.FC = () => {
         {/* Patient Detail Panel (7 cols on wide) */}
         {isDetailOpen && selectedPatient && (
           <section className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-emerald-200 shadow-xl lg:col-span-7 space-y-6 animate-in fade-in duration-200" aria-label="Patient Detail & Telemetry">
-            
+
             {/* Header & Risk Alert */}
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-5">
               <div>
@@ -329,7 +342,7 @@ export const ClinicianDashboard: React.FC = () => {
                     {selectedPatient.name}
                   </h2>
                   <span className={`px-3 py-1 rounded-full text-xs font-extrabold border ${getComplianceColor(selectedPatient.compliance).badge}`}>
-                    {selectedPatient.compliance}% Adherence
+                    {selectedPatient.compliance}% Weekly Adherence
                   </span>
                 </div>
                 <p className="text-slate-600 text-sm font-semibold mt-1">
@@ -347,6 +360,16 @@ export const ClinicianDashboard: React.FC = () => {
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>Message</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setVideoModalOpen(true)}
+                  className="touch-target px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-sm transition-all"
+                  aria-label="Start Video Call with patient"
+                >
+                  <Video className="w-4 h-4" />
+                  <span>Video Call</span>
                 </button>
 
                 <button
@@ -405,7 +428,7 @@ export const ClinicianDashboard: React.FC = () => {
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis dataKey="repNumber" tickFormatter={(val) => `Rep ${val}`} stroke="#64748b" fontSize={11} fontWeight={700} />
                       <YAxis domain={[50, 130]} stroke="#64748b" fontSize={11} fontWeight={700} tickFormatter={(val) => `${val}°`} />
-                      <Tooltip 
+                      <Tooltip
                         content={({ active, payload }) => {
                           if (active && payload && payload.length) {
                             const d = payload[0].payload;
@@ -460,13 +483,12 @@ export const ClinicianDashboard: React.FC = () => {
                       {/* Compensatory Flags */}
                       <div className="flex flex-wrap gap-1.5">
                         {sess.compensationFlags.map((flag, idx) => (
-                          <span 
-                            key={idx} 
-                            className={`text-xs px-2.5 py-1 rounded-lg font-bold border ${
-                              flag.toLowerCase().includes('lean') || flag.toLowerCase().includes('tremor') || flag.toLowerCase().includes('shift') || flag.toLowerCase().includes('fatigue')
+                          <span
+                            key={idx}
+                            className={`text-xs px-2.5 py-1 rounded-lg font-bold border ${flag.toLowerCase().includes('lean') || flag.toLowerCase().includes('tremor') || flag.toLowerCase().includes('shift') || flag.toLowerCase().includes('fatigue')
                                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                                 : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            }`}
+                              }`}
                           >
                             {flag}
                           </span>
@@ -498,23 +520,17 @@ export const ClinicianDashboard: React.FC = () => {
               </div>
 
               <form onSubmit={handleSavePrescription} className="space-y-4">
-                
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  
+
                   {/* Exercise Type */}
                   <div>
                     <label htmlFor="ex-type" className="block text-xs font-black text-emerald-950 uppercase mb-1">
                       Exercise Routine
                     </label>
-                    <select
-                      id="ex-type"
-                      value={formExerciseType}
-                      onChange={(e) => setFormExerciseType(e.target.value as ExerciseType)}
-                      className="w-full min-h-[48px] px-3.5 bg-white border-2 border-emerald-300 rounded-xl text-slate-900 font-bold focus:border-emerald-700 focus:outline-none"
-                    >
-                      <option value="knee_extension">Seated Knee Extension</option>
-                      <option value="shoulder_raise">Active Shoulder Raise</option>
-                    </select>
+                    <div className="w-full min-h-[48px] px-3.5 bg-emerald-50 border-2 border-emerald-200 rounded-xl text-emerald-900 font-bold flex items-center">
+                      {getInjuryConfig(selectedPatient?.primaryInjury).clinicalLabel}
+                    </div>
                   </div>
 
                   {/* Target Angle */}
@@ -540,7 +556,7 @@ export const ClinicianDashboard: React.FC = () => {
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">
-                  
+
                   {/* Sets */}
                   <div>
                     <label htmlFor="ex-sets" className="block text-xs font-black text-emerald-950 uppercase mb-1">
@@ -658,20 +674,19 @@ export const ClinicianDashboard: React.FC = () => {
               const formattedDate = isNaN(dateObj.getTime())
                 ? apt.scheduled_at
                 : dateObj.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) +
-                  ' at ' +
-                  dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                ' at ' +
+                dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
               return (
                 <div key={apt.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2.5">
                       <span className="font-extrabold text-slate-900 text-sm sm:text-base">{patientName}</span>
-                      <span className={`px-2.5 py-0.5 rounded-full uppercase text-[10px] font-black border ${
-                        apt.status === 'confirmed' ? 'bg-emerald-100 text-emerald-800 border-emerald-300' :
-                        apt.status === 'pending' ? 'bg-amber-100 text-amber-800 border-amber-300' :
-                        apt.status === 'completed' ? 'bg-sky-100 text-sky-800 border-sky-300' :
-                        'bg-red-100 text-red-800 border-red-300'
-                      }`}>
+                      <span className={`px-2.5 py-0.5 rounded-full uppercase text-[10px] font-black border ${apt.status === 'confirmed' ? 'bg-emerald-100 text-emerald-800 border-emerald-300' :
+                          apt.status === 'pending' ? 'bg-amber-100 text-amber-800 border-amber-300' :
+                            apt.status === 'completed' ? 'bg-sky-100 text-sky-800 border-sky-300' :
+                              'bg-red-100 text-red-800 border-red-300'
+                        }`}>
                         {apt.status}
                       </span>
                     </div>
@@ -730,7 +745,7 @@ export const ClinicianDashboard: React.FC = () => {
             </p>
           </div>
         </div>
-        
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {/* Stripe Card */}
           <div className="p-5 border-2 border-slate-200 rounded-2xl flex flex-col items-center text-center gap-3">
@@ -806,6 +821,16 @@ export const ClinicianDashboard: React.FC = () => {
           recipientId={selectedPatient.id}
           recipientName={selectedPatient.name}
           recipientRole="Patient"
+        />
+      )}
+
+      {/* Video Call Modal */}
+      {isVideoModalOpen && selectedPatient && (
+        <VideoCallModal
+          isOpen={isVideoModalOpen}
+          onClose={() => setVideoModalOpen(false)}
+          roomName={`Neuroflex_Call_${selectedPatient.id}_${clinicianId}`}
+          userName={profile?.full_name || 'Dr. Sarah Chen, PT'}
         />
       )}
 

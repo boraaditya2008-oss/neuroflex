@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTranslation } from 'react-i18next';
 import { 
   UserCheck, 
   Stethoscope, 
@@ -10,6 +11,7 @@ import {
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const { t } = useTranslation();
 
   const handleSelectRole = (role: 'patient' | 'clinician') => {
     if (user && profile) {
@@ -40,10 +42,10 @@ export const LandingPage: React.FC = () => {
                 <UserCheck className="w-8 h-8" />
               </div>
               <h2 className="text-3xl font-extrabold text-slate-900">
-                Stroke Patient
+                {t('landing.patient_title')}
               </h2>
               <p className="text-slate-600 text-lg leading-relaxed">
-                Follow your prescribed recovery exercises, track your daily progress, and stay in touch with your clinician.
+                {t('landing.patient_desc')}
               </p>
             </div>
 
@@ -52,9 +54,9 @@ export const LandingPage: React.FC = () => {
                 onClick={() => handleSelectRole('patient')}
                 type="button"
                 className="w-full min-h-[64px] px-8 py-5 rounded-2xl bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white text-2xl font-black shadow-lg shadow-sky-600/25 transition-all flex items-center justify-center gap-3 focus:ring-4 focus:ring-sky-300"
-                aria-label="I'm a Patient"
+                aria-label={t('landing.patient_btn')}
               >
-                <span>I'm a Patient</span>
+                <span>{t('landing.patient_btn')}</span>
                 <ArrowRight className="w-7 h-7 stroke-[3]" aria-hidden="true" />
               </button>
             </div>
@@ -67,10 +69,10 @@ export const LandingPage: React.FC = () => {
                 <Stethoscope className="w-8 h-8" />
               </div>
               <h2 className="text-3xl font-extrabold text-slate-900">
-                Clinician
+                {t('landing.clinician_title')}
               </h2>
               <p className="text-slate-600 text-lg leading-relaxed">
-                Monitor patient motor recovery metrics, assign tailored tele-rehab regimens, and review progress.
+                {t('landing.clinician_desc')}
               </p>
             </div>
 
@@ -79,9 +81,9 @@ export const LandingPage: React.FC = () => {
                 onClick={() => handleSelectRole('clinician')}
                 type="button"
                 className="w-full min-h-[64px] px-8 py-5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white text-2xl font-black shadow-lg shadow-emerald-700/25 transition-all flex items-center justify-center gap-3 focus:ring-4 focus:ring-emerald-300"
-                aria-label="I'm a Clinician"
+                aria-label={t('landing.clinician_btn')}
               >
-                <span>I'm a Clinician</span>
+                <span>{t('landing.clinician_btn')}</span>
                 <ArrowRight className="w-7 h-7 stroke-[3]" aria-hidden="true" />
               </button>
             </div>

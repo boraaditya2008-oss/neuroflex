@@ -8,6 +8,8 @@ import { AuthPage } from './pages/AuthPage';
 import { PatientDashboard } from './pages/PatientDashboard';
 import { ClinicianDashboard } from './pages/ClinicianDashboard';
 import { ExerciseSessionPage } from './pages/ExerciseSessionPage';
+import { PatientOnboarding } from './pages/PatientOnboarding';
+import { VerifyEmailPage } from './pages/VerifyEmailPage';
 
 export const App: React.FC = () => {
   return (
@@ -21,15 +23,25 @@ export const App: React.FC = () => {
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<AuthPage initialMode="login" />} />
               <Route path="/signup" element={<AuthPage initialMode="signup" />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
 
               {/* Protected Role-Based Routes */}
-              <Route 
-                path="/patient/dashboard" 
+              <Route
+                path="/patient/onboarding"
+                element={
+                  <ProtectedRoute allowedRole="patient">
+                    <PatientOnboarding />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/patient/dashboard"
                 element={
                   <ProtectedRoute allowedRole="patient">
                     <PatientDashboard />
                   </ProtectedRoute>
-                } 
+                }
               />
 
               <Route
@@ -40,14 +52,14 @@ export const App: React.FC = () => {
                   </ProtectedRoute>
                 }
               />
-              
-              <Route 
-                path="/clinician/dashboard" 
+
+              <Route
+                path="/clinician/dashboard"
                 element={
                   <ProtectedRoute allowedRole="clinician">
                     <ClinicianDashboard />
                   </ProtectedRoute>
-                } 
+                }
               />
 
               {/* Catch-all redirect */}

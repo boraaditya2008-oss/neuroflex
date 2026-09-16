@@ -1,5 +1,5 @@
 {
-  "name": "therapyy",
+  "name": "neuroflex",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@jitsi/react-sdk": "^1.4.4",
     "@mediapipe/tasks-vision": "^1.0.1",
     "@paypal/checkout-server-sdk": "^1.0.3",
     "@perawallet/connect": "^1.6.0",
@@ -24,10 +25,13 @@
     "@x402/fetch": "^2.24.0",
     "algosdk": "^3.7.0",
     "clsx": "^2.1.1",
+    "i18next": "^26.4.2",
     "lucide-react": "^1.38.0",
     "razorpay": "^2.9.8",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "react-i18next": "^17.0.13",
+    "react-is": "^19.3.0",
     "react-router-dom": "^7.18.3",
     "recharts": "^3.10.1",
     "stripe": "^22.6.0",

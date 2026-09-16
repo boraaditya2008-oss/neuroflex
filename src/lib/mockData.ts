@@ -5,6 +5,8 @@ export interface MockPatientDetail {
   name: string;
   email: string;
   condition: string;
+  conditionCategory: string | null;
+  primaryInjury: string | null;
   recoveryStage: string;
   compliance: number; // percentage e.g. 88
   assignedClinician: {
@@ -50,6 +52,8 @@ export const initialMockPatients: MockPatientDetail[] = [
     name: 'Robert Miller',
     email: 'robert.patient@example.com',
     condition: 'Left Hemiparesis (Ischemic Stroke)',
+    conditionCategory: 'stroke',
+    primaryInjury: 'stroke_knee',
     recoveryStage: 'Subacute (Day 42)',
     compliance: 85,
     assignedClinician: {
@@ -127,11 +131,13 @@ export const initialMockPatients: MockPatientDetail[] = [
   },
   {
     id: 'p-002',
-    name: 'Eleanor Davis',
-    email: 'eleanor.davis@example.com',
-    condition: 'Right MCA Stroke (Upper Limb Spasticity)',
-    recoveryStage: 'Chronic Recovery (Month 8)',
-    compliance: 62,
+    name: 'James Wilson',
+    email: 'james.wilson@example.com',
+    condition: 'Right Shoulder Impingement',
+    conditionCategory: 'stroke',
+    primaryInjury: 'stroke_shoulder',
+    recoveryStage: 'Chronic (Month 4)',
+    compliance: 64,
     assignedClinician: {
       id: 'c-001',
       name: 'Dr. Sarah Chen, PT, DPT',
@@ -186,11 +192,13 @@ export const initialMockPatients: MockPatientDetail[] = [
   },
   {
     id: 'p-003',
-    name: 'Marcus Vance',
-    email: 'marcus.vance@example.com',
-    condition: 'Right Ischemic Stroke (Lower Extremity)',
-    recoveryStage: 'Early Rehab (Day 18)',
-    compliance: 42,
+    name: 'Maria Garcia',
+    email: 'maria.garcia@example.com',
+    condition: 'ACL Reconstruction (Right Knee)',
+    conditionCategory: 'post_surgery',
+    primaryInjury: 'post_surgery_knee',
+    recoveryStage: 'Post-Op (Week 3)',
+    compliance: 92,
     assignedClinician: {
       id: 'c-001',
       name: 'Dr. Sarah Chen, PT, DPT',
@@ -313,7 +321,7 @@ export function saveMockPatients(patients: MockPatientDetail[]) {
 }
 
 export function updatePatientPrescription(
-  patientId: string, 
+  patientId: string,
   updated: Partial<Prescription>
 ): MockPatientDetail[] {
   const current = getMockPatients();

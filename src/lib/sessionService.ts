@@ -34,7 +34,12 @@ export interface PatientDashboardStats {
   assignedClinicianId: string | null;
   isClinicianAssigned: boolean;
   condition: string;
-  completionRate: number; // 0 for new patient
+  conditionCategory: string | null;
+  primaryInjury: string | null;
+  completionRate: number; // percentage (Weekly Adherence for backward compatibility)
+  weeklyAdherence: number; // (completedSessionsThisWeek / prescribedSessionsThisWeek) * 100
+  completedSessionsThisWeek: number;
+  prescribedSessionsThisWeek: number;
   totalRepsCompleted: number; // 0 for new patient
   totalRepsPrescribed: number;
   totalSessions: number;
@@ -64,6 +69,50 @@ export function isValidUuid(id?: string | null): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id.trim());
 }
 
+export const DEMO_SESSIONS_PREFIX = 'neuroflex_demo_sessions_';
+
+export interface StoredDemoSession {
+  id: string;
+  patientId: string;
+  exerciseType: ExerciseType;
+  startedAt: string;
+  endedAt: string;
+  durationMinutes: number;
+  totalReps: number;
+  targetMetCount: number;
+  avgPeakAngle: number;
+  reps: CompletedRepData[];
+}
+
+export function getStoredDemoSessions(patientId: string): StoredDemoSession[] {
+  try {
+    const raw = localStorage.getItem(DEMO_SESSIONS_PREFIX + patientId);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredDemoSession(patientId: string, session: StoredDemoSession) {
+  try {
+    const list = getStoredDemoSessions(patientId);
+    list.unshift(session);
+    localStorage.setItem(DEMO_SESSIONS_PREFIX + patientId, JSON.stringify(list));
+  } catch { }
+}
+
+/**
+ * Returns the start of the current week (Monday at 00:00:00.000 local time).
+ */
+export function getStartOfCurrentWeek(date: Date = new Date()): Date {
+  const d = new Date(date);
+  const day = d.getDay(); // 0 is Sunday, 1 is Monday...
+  const diffToMonday = (day + 6) % 7;
+  d.setDate(d.getDate() - diffToMonday);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
 /**
  * Record a completed rehabilitation session and its individual repetition telemetry.
  * Logs full Supabase response payload and error to browser console.
@@ -82,8 +131,8 @@ export async function recordCompletedSession(params: {
   const sessionId = `sess-${Date.now()}`;
   const totalReps = reps.length;
   const targetMetCount = reps.filter(r => r.targetMet).length;
-  const avgPeakAngle = totalReps > 0 
-    ? Math.round(reps.reduce((acc, r) => acc + r.peakAngle, 0) / totalReps) 
+  const avgPeakAngle = totalReps > 0
+    ? Math.round(reps.reduce((acc, r) => acc + r.peakAngle, 0) / totalReps)
     : 0;
 
   const durationMinutes = Math.max(
@@ -177,7 +226,23 @@ export async function recordCompletedSession(params: {
     }
   }
 
-  // 2. Local Mock Store Sync (for fallback / demo mode)
+  // 2. Demo mode session persistence for registered demo patients
+  if (!isSupabaseConfigured && targetPatientId) {
+    saveStoredDemoSession(targetPatientId, {
+      id: sessionId,
+      patientId: targetPatientId,
+      exerciseType,
+      startedAt,
+      endedAt,
+      durationMinutes,
+      totalReps,
+      targetMetCount,
+      avgPeakAngle,
+      reps,
+    });
+  }
+
+  // 3. Local Mock Store Sync (for legacy 'p-001' demo)
   try {
     const patients = getMockPatients();
     const patientIndex = patients.findIndex(p => p.id === targetPatientId || p.id === 'p-001');
@@ -185,7 +250,7 @@ export async function recordCompletedSession(params: {
     if (patientIndex !== -1) {
       const patient = patients[patientIndex];
       const targetAngle = patient.prescription.target_angle || 110;
-      
+
       const newSessionIndex = patient.romHistory.length + 1;
       const todayShort = new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
 
@@ -228,7 +293,7 @@ export async function recordCompletedSession(params: {
     console.warn('Error updating mock patient store:', err);
   }
 
-  // 3. Save last completed session summary to localStorage for the completion banner
+  // 4. Save last completed session summary to localStorage for the completion banner
   const summaryResult: SessionSummaryResult = {
     sessionId,
     patientId: targetPatientId,
@@ -295,16 +360,80 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
   };
 
   if (!isSupabaseConfigured) {
-    // Return mock data for demo mode
+    // Check if this is a newly registered demo account
+    if (patientId && patientId !== 'p-001') {
+      const demoSessions = getStoredDemoSessions(patientId);
+      const weekStart = getStartOfCurrentWeek();
+      const thisWeekSessions = demoSessions.filter(s => new Date(s.startedAt) >= weekStart);
+      const completedSessionsThisWeek = thisWeekSessions.length;
+      const prescribedSessionsThisWeek = 5;
+      const weeklyAdherence = Math.min(100, Math.round((completedSessionsThisWeek / prescribedSessionsThisWeek) * 100));
+
+      const targetAngle = 110;
+      const romHistory = demoSessions.slice().reverse().map((s, idx) => ({
+        session: `S-${idx + 1}`,
+        date: new Date(s.startedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+        romAngle: s.avgPeakAngle,
+        targetAngle: targetAngle,
+        targetMet: s.avgPeakAngle >= targetAngle - 5,
+      }));
+
+      const sessionsHistory = demoSessions.map(s => {
+        const exerciseLabel = s.exerciseType === 'knee_extension' ? 'Knee Extension' : 'Shoulder Raise';
+        const flags: string[] = [];
+        if (s.avgPeakAngle >= targetAngle) flags.push('Target Met');
+        flags.push('Stable posture');
+
+        return {
+          id: s.id,
+          exerciseType: exerciseLabel,
+          date: `Today, ${new Date(s.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          durationMinutes: s.durationMinutes,
+          repsCompleted: s.totalReps,
+          targetReps: 30,
+          avgRom: s.avgPeakAngle,
+          compensationFlags: flags,
+        };
+      });
+
+      const totalRepsCompleted = demoSessions.reduce((acc, s) => acc + s.totalReps, 0);
+
+      return {
+        prescription: defaultPrescription,
+        assignedClinician: defaultClinician,
+        assignedClinicianId: 'c-001',
+        isClinicianAssigned: true,
+        condition: 'Stroke Rehabilitation — Knee Extension',
+        conditionCategory: 'stroke',
+        primaryInjury: 'stroke_knee',
+        completionRate: weeklyAdherence,
+        weeklyAdherence: weeklyAdherence,
+        completedSessionsThisWeek,
+        prescribedSessionsThisWeek,
+        totalRepsCompleted,
+        totalRepsPrescribed: 150,
+        totalSessions: demoSessions.length,
+        romHistory,
+        sessionsHistory,
+      };
+    }
+
+    // Return mock data for demo mode default patient
     const patients = getMockPatients();
     const p = patients.find(pat => pat.id === patientId) || patients[0];
+    const prescribedSessionsThisWeek = p.prescription.frequency_per_week || 5;
     return {
       prescription: p.prescription,
       assignedClinician: p.assignedClinician,
       assignedClinicianId: p.assignedClinician?.id || 'c-001',
       isClinicianAssigned: true,
       condition: p.condition,
+      conditionCategory: 'stroke',
+      primaryInjury: 'stroke_knee',
       completionRate: p.compliance,
+      weeklyAdherence: p.compliance,
+      completedSessionsThisWeek: p.sessionsHistory.length,
+      prescribedSessionsThisWeek,
       totalRepsCompleted: Math.round((p.compliance / 100) * (p.prescription.sets * p.prescription.reps * p.prescription.frequency_per_week)),
       totalRepsPrescribed: p.prescription.sets * p.prescription.reps * p.prescription.frequency_per_week,
       totalSessions: p.sessionsHistory.length,
@@ -316,12 +445,42 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
   try {
     console.log('⚡ [SessionService] Fetching real patient dashboard stats for ID:', patientId);
 
+    // Ensure we have a valid UUID in Supabase mode to prevent Postgres syntax errors
+    let targetPatientId = patientId;
+    if (!isValidUuid(targetPatientId)) {
+      const { data: authData } = await supabase.auth.getUser();
+      if (authData?.user?.id && isValidUuid(authData.user.id)) {
+        targetPatientId = authData.user.id;
+        console.log('⚡ [SessionService] Resolved patientId from active Supabase session:', targetPatientId);
+      } else {
+        console.warn('⚠️ [SessionService] No valid authenticated UUID available for query:', patientId);
+        return {
+          prescription: defaultPrescription,
+          assignedClinician: defaultClinician,
+          assignedClinicianId: null,
+          isClinicianAssigned: false,
+          condition: 'Stroke Rehabilitation — Knee Extension',
+          conditionCategory: 'stroke',
+          primaryInjury: 'stroke_knee',
+          completionRate: 0,
+          weeklyAdherence: 0,
+          completedSessionsThisWeek: 0,
+          prescribedSessionsThisWeek: defaultPrescription.frequency_per_week || 5,
+          totalRepsCompleted: 0,
+          totalRepsPrescribed: defaultPrescription.sets * defaultPrescription.reps * defaultPrescription.frequency_per_week,
+          totalSessions: 0,
+          romHistory: [],
+          sessionsHistory: [],
+        };
+      }
+    }
+
     // 1. Fetch real prescription
-    let activePrescription = defaultPrescription;
+    let activePrescription = { ...defaultPrescription, patient_id: targetPatientId };
     const { data: rxData, error: rxError } = await supabase
       .from('prescriptions')
       .select('*')
-      .eq('patient_id', patientId)
+      .eq('patient_id', targetPatientId)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -331,26 +490,33 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
     }
 
     // 2. Fetch patient profile & assigned clinician
-    let condition = 'Post-Stroke Motor Rehabilitation';
+    let condition = 'Stroke Rehabilitation — Knee Extension';
+    let conditionCategory: string | null = null;
+    let primaryInjury: string | null = null;
     let assignedClinician = defaultClinician;
 
     const { data: patProfile } = await supabase
       .from('patient_profiles')
       .select(`
         condition,
+        condition_category,
+        primary_injury,
         assigned_clinician_id,
         clinician:assigned_clinician_id (
           id,
           full_name
         )
       `)
-      .eq('user_id', patientId)
+      .eq('user_id', targetPatientId)
       .maybeSingle();
 
     if (patProfile) {
       if (patProfile.condition) {
         condition = patProfile.condition;
       }
+      conditionCategory = patProfile.condition_category || null;
+      primaryInjury = patProfile.primary_injury || null;
+
       if (patProfile.assigned_clinician_id) {
         const clinicianObj = Array.isArray(patProfile.clinician) ? patProfile.clinician[0] : patProfile.clinician;
         assignedClinician = {
@@ -382,27 +548,34 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
           created_at
         )
       `)
-      .eq('patient_id', patientId)
+      .eq('patient_id', targetPatientId)
       .order('started_at', { ascending: true });
 
     console.log('⚡ [SessionService] Fetched live patient sessions:', {
+      patientId: targetPatientId,
       count: sessionRows?.length || 0,
       error: sessionsError,
     });
 
     const isClinicianAssigned = Boolean(patProfile?.assigned_clinician_id);
     const assignedClinicianId = patProfile?.assigned_clinician_id || null;
+    const prescribedSessionsThisWeek = activePrescription.frequency_per_week || 5;
+    const totalRepsPrescribed = activePrescription.sets * activePrescription.reps * prescribedSessionsThisWeek;
 
     // If a new patient has NO sessions yet:
     if (!sessionRows || sessionRows.length === 0) {
-      const totalRepsPrescribed = activePrescription.sets * activePrescription.reps * (activePrescription.frequency_per_week || 5);
       return {
         prescription: activePrescription,
         assignedClinician,
         assignedClinicianId,
         isClinicianAssigned,
         condition,
+        conditionCategory,
+        primaryInjury,
         completionRate: 0,
+        weeklyAdherence: 0,
+        completedSessionsThisWeek: 0,
+        prescribedSessionsThisWeek,
         totalRepsCompleted: 0,
         totalRepsPrescribed,
         totalSessions: 0,
@@ -412,8 +585,6 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
     }
 
     // Calculate real stats from database rows
-    const totalRepsPrescribed = activePrescription.sets * activePrescription.reps * (activePrescription.frequency_per_week || 5);
-
     let totalRepsCompleted = 0;
     const romHistory: PatientDashboardStats['romHistory'] = [];
     const sessionsHistory: PatientDashboardStats['sessionsHistory'] = [];
@@ -429,7 +600,7 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
 
       const startDate = new Date(sess.started_at);
       const formattedDate = startDate.toLocaleDateString([], { month: 'short', day: 'numeric' });
-      const durationMin = sess.ended_at 
+      const durationMin = sess.ended_at
         ? Math.max(1, Math.round((new Date(sess.ended_at).getTime() - startDate.getTime()) / 60000))
         : 10;
 
@@ -464,8 +635,15 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
       });
     });
 
-    const completionRate = totalRepsPrescribed > 0
-      ? Math.min(100, Math.round((totalRepsCompleted / totalRepsPrescribed) * 100))
+    // Requirement 5: Weekly Adherence fresh calculation
+    const startOfWeek = getStartOfCurrentWeek();
+    const completedSessionsThisWeek = sessionRows.filter((sess) => {
+      const d = new Date(sess.started_at);
+      return !isNaN(d.getTime()) && d >= startOfWeek;
+    }).length;
+
+    const weeklyAdherence = prescribedSessionsThisWeek > 0
+      ? Math.min(100, Math.round((completedSessionsThisWeek / prescribedSessionsThisWeek) * 100))
       : 0;
 
     return {
@@ -474,7 +652,12 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
       assignedClinicianId,
       isClinicianAssigned,
       condition,
-      completionRate,
+      conditionCategory,
+      primaryInjury,
+      completionRate: weeklyAdherence,
+      weeklyAdherence,
+      completedSessionsThisWeek,
+      prescribedSessionsThisWeek,
       totalRepsCompleted,
       totalRepsPrescribed,
       totalSessions: sessionRows.length,
@@ -483,19 +666,24 @@ export async function fetchPatientDashboardStats(patientId: string): Promise<Pat
     };
   } catch (err) {
     console.error('❌ [SessionService] Error loading patient dashboard stats:', err);
-    return {
-      prescription: defaultPrescription,
-      assignedClinician: defaultClinician,
-      assignedClinicianId: null,
-      isClinicianAssigned: false,
-      condition: 'Post-Stroke Motor Rehabilitation',
-      completionRate: 0,
-      totalRepsCompleted: 0,
-      totalRepsPrescribed: defaultPrescription.sets * defaultPrescription.reps * defaultPrescription.frequency_per_week,
-      totalSessions: 0,
-      romHistory: [],
-      sessionsHistory: [],
-    };
+      return {
+        prescription: defaultPrescription,
+        assignedClinician: defaultClinician,
+        assignedClinicianId: null,
+        isClinicianAssigned: false,
+        condition: 'Stroke Rehabilitation — Knee Extension',
+        conditionCategory: null,
+        primaryInjury: null,
+        completionRate: 0,
+        weeklyAdherence: 0,
+        completedSessionsThisWeek: 0,
+        prescribedSessionsThisWeek: defaultPrescription.frequency_per_week || 5,
+        totalRepsCompleted: 0,
+        totalRepsPrescribed: defaultPrescription.sets * defaultPrescription.reps * defaultPrescription.frequency_per_week,
+        totalSessions: 0,
+        romHistory: [],
+        sessionsHistory: [],
+      };
   }
 }
 

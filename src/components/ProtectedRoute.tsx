@@ -33,6 +33,12 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowe
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
+  // Requirement 1: Check if user's email is confirmed
+  // Block access to /patient/* and /clinician/* if unverified
+  if (user && !user.email_confirmed_at) {
+    return <Navigate to="/verify-email" state={{ email: user.email }} replace />;
+  }
+
   // If role is loaded and doesn't match allowedRole, send them to their role dashboard
   if (allowedRole && profile?.role && profile.role !== allowedRole) {
     const targetPath = profile.role === 'clinician' ? '/clinician/dashboard' : '/patient/dashboard';

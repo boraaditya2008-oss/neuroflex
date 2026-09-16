@@ -1,59 +1,68 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { 
-  fetchPatientDashboardStats, 
-  getLastSessionSummary, 
-  clearLastSessionSummary 
+import { useTranslation } from 'react-i18next';
+import {
+  fetchPatientDashboardStats,
+  getLastSessionSummary,
+  clearLastSessionSummary
 } from '../lib/sessionService';
 import type { PatientDashboardStats, SessionSummaryResult } from '../lib/sessionService';
-import { 
-  fetchAvailableClinicians, 
-  assignClinicianToPatient, 
-  type ClinicianOption 
+import {
+  fetchAvailableClinicians,
+  assignClinicianToPatient,
+  type ClinicianOption
 } from '../lib/clinicianService';
-import { 
-  Play, 
-  MessageSquare, 
-  Calendar, 
-  Target, 
-  Award, 
-  TrendingUp, 
-  Sparkles, 
-  Stethoscope, 
-  CheckCircle2, 
-  Info, 
-  ShieldCheck, 
-  Flame, 
-  Bell, 
-  X, 
-  ArrowRight, 
-  Zap, 
+import { getInjuryConfig } from '../lib/injuryConfig';
+import {
+  Play,
+  MessageSquare,
+  Calendar,
+  Target,
+  Award,
+  TrendingUp,
+  Sparkles,
+  Stethoscope,
+  CheckCircle2,
+  Info,
+  ShieldCheck,
+  Flame,
+  Bell,
+  X,
+  ArrowRight,
+  Zap,
   Activity,
   AlertTriangle,
-  UserCheck
+  UserCheck,
+  Video
 } from 'lucide-react';
-import { 
-  LineChart, 
-  Line, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  ReferenceLine 
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine
 } from 'recharts';
 import { MessageModal } from '../components/modals/MessageModal';
 import { AppointmentModal } from '../components/modals/AppointmentModal';
 import { ExerciseLaunchModal } from '../components/modals/ExerciseLaunchModal';
 import { PaymentModal } from '../components/modals/PaymentModal';
+import { VideoCallModal } from '../components/modals/VideoCallModal';
 
 export const PatientDashboard: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { profile, user } = useAuth();
-  
-  const effectivePatientId = profile?.id || user?.id || 'p-001';
+  const { profile, user, isSupabaseConfigured } = useAuth();
+  const { t } = useTranslation();
+
+  // Requirement 3: Use real user UUID in Supabase mode and avoid invalid 'p-001' query fallback
+  const resolvedPatientId = user?.id || profile?.id;
+  const effectivePatientId = isSupabaseConfigured
+    ? (resolvedPatientId || '')
+    : (resolvedPatientId || 'p-001');
 
   // Live database state
   const [loading, setLoading] = useState<boolean>(true);
@@ -71,6 +80,7 @@ export const PatientDashboard: React.FC = () => {
   const [isAppointmentModalOpen, setAppointmentModalOpen] = useState(false);
   const [isLaunchModalOpen, setLaunchModalOpen] = useState(false);
   const [isPaymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [isVideoModalOpen, setVideoModalOpen] = useState(false);
   const [reminderDismissed, setReminderDismissed] = useState(false);
 
   // Load clinicians for assign dropdown
@@ -88,6 +98,11 @@ export const PatientDashboard: React.FC = () => {
     let isMounted = true;
 
     async function loadData() {
+      if (isSupabaseConfigured && !effectivePatientId) {
+        // Wait for authenticated user session to resolve
+        return;
+      }
+
       setLoading(true);
       const data = await fetchPatientDashboardStats(effectivePatientId);
       if (isMounted) {
@@ -98,7 +113,14 @@ export const PatientDashboard: React.FC = () => {
           assigned_clinician_id: data.assignedClinicianId,
           isClinicianAssigned: data.isClinicianAssigned,
           clinicianName: data.assignedClinician.name,
+          weeklyAdherence: data.weeklyAdherence,
         });
+
+        // Redirect to onboarding if primary injury is missing
+        if (!data.primaryInjury) {
+          navigate('/patient/onboarding');
+          return;
+        }
 
         setDashboardStats(data);
         setLoading(false);
@@ -116,12 +138,18 @@ export const PatientDashboard: React.FC = () => {
     }
 
     const handleFocus = () => {
+      if (isSupabaseConfigured && !effectivePatientId) return;
       fetchPatientDashboardStats(effectivePatientId).then((data) => {
         if (isMounted) {
           console.log('⚡ [PatientDashboard Focus] Refreshed patient profile:', {
             patientId: effectivePatientId,
             assigned_clinician_id: data.assignedClinicianId,
+            weeklyAdherence: data.weeklyAdherence,
           });
+          if (!data.primaryInjury) {
+            navigate('/patient/onboarding');
+            return;
+          }
           setDashboardStats(data);
         }
       });
@@ -132,7 +160,7 @@ export const PatientDashboard: React.FC = () => {
       isMounted = false;
       window.removeEventListener('focus', handleFocus);
     };
-  }, [effectivePatientId, searchParams]);
+  }, [effectivePatientId, searchParams, isSupabaseConfigured]);
 
   // Handle assigning a doctor to an existing unassigned patient
   const handleAssignClinician = async (e: React.FormEvent) => {
@@ -175,13 +203,20 @@ export const PatientDashboard: React.FC = () => {
 
   const isClinicianAssigned = dashboardStats?.isClinicianAssigned ?? true;
   const patientDisplayName = profile?.full_name || 'Patient';
-  const condition = dashboardStats?.condition || 'Post-Stroke Motor Rehabilitation';
-  const exerciseNameFormatted = prescription.exercise_type === 'knee_extension' 
-    ? 'Seated Knee Extension' 
-    : 'Active Shoulder Raise';
+  const injuryConfig = getInjuryConfig(dashboardStats?.primaryInjury);
+  const condition = injuryConfig.badgeLabel;
+  const exerciseNameFormatted = prescription.exercise_type === 'knee_extension'
+    ? 'Seated Knee Extension'
+    : prescription.exercise_type === 'shoulder_raise'
+    ? 'Active Shoulder Raise'
+    : prescription.exercise_type === 'ankle_mobility'
+    ? 'Ankle Mobility'
+    : 'Leg Raise';
 
-  // Completion calculation from real queries
-  const completionRate = dashboardStats?.completionRate || 0;
+  // Weekly Adherence calculation from real queries (Requirement 5)
+  const weeklyAdherence = dashboardStats?.weeklyAdherence ?? dashboardStats?.completionRate ?? 0;
+  const completedSessionsThisWeek = dashboardStats?.completedSessionsThisWeek ?? 0;
+  const prescribedSessionsThisWeek = dashboardStats?.prescribedSessionsThisWeek ?? (prescription.frequency_per_week || 5);
   const totalRepsCompleted = dashboardStats?.totalRepsCompleted || 0;
   const totalRepsPrescribed = dashboardStats?.totalRepsPrescribed || (prescription.sets * prescription.reps * (prescription.frequency_per_week || 5));
   const romHistory = dashboardStats?.romHistory || [];
@@ -191,7 +226,7 @@ export const PatientDashboard: React.FC = () => {
   const reminderInfo = useMemo(() => {
     const freq = prescription.frequency_per_week || 5;
     const expectedIntervalDays = Math.max(1, Math.round(7 / freq));
-    
+
     const hasSessionToday = lastSummary !== null || (dashboardStats?.sessionsHistory[0]?.date.includes('Today') && !reminderDismissed);
     const isNew = totalSessions === 0;
     const isOverdue = !hasSessionToday;
@@ -215,10 +250,10 @@ export const PatientDashboard: React.FC = () => {
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
-      
+
       {/* 0. Prompt for Unassigned Clinician (Fix for existing test accounts) */}
       {!isClinicianAssigned && (
-        <section 
+        <section
           className="bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-3xl p-6 sm:p-8 shadow-xl border-2 border-amber-400 flex flex-col lg:flex-row lg:items-center justify-between gap-6 animate-in slide-in-from-top-4"
           role="alert"
         >
@@ -228,13 +263,13 @@ export const PatientDashboard: React.FC = () => {
             </div>
             <div>
               <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-900/60 text-amber-200 text-xs font-black uppercase tracking-wider mb-1">
-                Doctor Not Linked
+                {t('dashboard.doctor_not_linked', 'Doctor Not Linked')}
               </div>
               <h2 className="text-xl sm:text-2xl font-black">
-                Assign Your Physical Therapist to Link Your Care
+                {t('dashboard.assign_doctor_title', 'Assign Your Physical Therapist to Link Your Care')}
               </h2>
               <p className="text-xs sm:text-sm text-amber-100 font-medium max-w-2xl mt-1">
-                Your account is currently not assigned to a doctor. Link your clinician below so your telemetry synchronizes to their caseload and 1-to-1 secure chat is enabled.
+                {t('dashboard.assign_doctor_desc', 'Your account is currently not assigned to a doctor. Link your clinician below so your telemetry synchronizes to their caseload and 1-to-1 secure chat is enabled.')}
               </p>
               {assignSuccess && (
                 <p className="text-xs font-bold text-emerald-100 bg-emerald-800/80 px-3 py-1 rounded-xl mt-2 inline-flex items-center gap-1.5">
@@ -270,7 +305,7 @@ export const PatientDashboard: React.FC = () => {
               ) : (
                 <UserCheck className="w-4 h-4 text-amber-400" />
               )}
-              <span>Assign Doctor</span>
+              <span>{t('dashboard.assign_doctor_btn', 'Assign Doctor')}</span>
             </button>
           </form>
         </section>
@@ -278,7 +313,7 @@ export const PatientDashboard: React.FC = () => {
 
       {/* Success Notification Banner for newly completed workout */}
       {lastSummary && (
-        <section 
+        <section
           className="bg-emerald-600 text-white rounded-3xl p-5 sm:p-6 shadow-xl border-2 border-emerald-400 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in slide-in-from-top-4 duration-300"
           role="status"
           aria-live="polite"
@@ -323,25 +358,31 @@ export const PatientDashboard: React.FC = () => {
       {/* 1. Header Banner showing Patient Name & Assigned Clinician */}
       <section className="bg-gradient-to-r from-teal-800 via-teal-900 to-slate-900 rounded-3xl p-6 sm:p-10 text-white shadow-xl border-2 border-teal-700/50 relative overflow-hidden">
         <div className="absolute -right-12 -bottom-12 w-80 h-80 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
-        
+
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-teal-500/20 text-teal-200 text-xs sm:text-sm font-bold backdrop-blur-sm border border-teal-400/30">
-              <Sparkles className="w-4 h-4 text-teal-300" /> NeuroFlex Patient Portal
+              <Sparkles className="w-4 h-4 text-teal-300" /> {t('dashboard.patient_portal', 'NeuroFlex Patient Portal')}
             </div>
-            
+
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight text-white">
-              Hello, {patientDisplayName}
+              {t('dashboard.hello', 'Hello, ')}{patientDisplayName}
             </h1>
-            
+
             <div className="flex flex-wrap items-center gap-y-2 gap-x-4 text-teal-100 text-sm sm:text-base font-medium">
               <span className="flex items-center gap-1.5 bg-teal-950/60 px-3 py-1 rounded-xl border border-teal-700/50">
                 <Stethoscope className="w-4 h-4 text-teal-300" />
-                Assigned Clinician: <strong className="text-white font-bold">{assignedClinician.name}</strong>
+                {t('dashboard.assigned_clinician', 'Assigned Clinician:')} <strong className="text-white font-bold">{assignedClinician.name}</strong>
               </span>
-              <span className="flex items-center gap-1.5 text-teal-200 text-xs sm:text-sm">
+              <span className="flex items-center gap-1.5 text-teal-200 text-xs sm:text-sm bg-teal-950/60 px-3 py-1 rounded-xl border border-teal-700/50">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" /> {condition}
               </span>
+              <button 
+                onClick={() => navigate('/patient/onboarding')}
+                className="text-xs sm:text-sm font-semibold text-teal-200 hover:text-white underline underline-offset-4 cursor-pointer"
+              >
+                Change condition
+              </button>
             </div>
           </div>
 
@@ -351,10 +392,10 @@ export const PatientDashboard: React.FC = () => {
               onClick={() => setLaunchModalOpen(true)}
               type="button"
               className="w-full sm:w-auto min-h-[64px] px-8 py-4 rounded-2xl bg-teal-400 hover:bg-teal-300 active:bg-teal-500 text-slate-950 text-xl font-black shadow-lg shadow-teal-500/25 transition-all flex items-center justify-center gap-3 focus:ring-4 focus:ring-teal-200 active:scale-[0.98] cursor-pointer"
-              aria-label="Start Exercise Session"
+              aria-label={t('dashboard.start_session', 'Start Exercise Session')}
             >
               <Play className="w-6 h-6 fill-slate-950 stroke-slate-950" />
-              <span>Start Exercise Session</span>
+              <span>{t('dashboard.start_session', 'Start Exercise Session')}</span>
             </button>
           </div>
         </div>
@@ -362,7 +403,7 @@ export const PatientDashboard: React.FC = () => {
 
       {/* 2. Automated Session Reminder Banner */}
       {reminderInfo.isOverdue && !reminderDismissed && (
-        <section 
+        <section
           className="bg-amber-50 border-2 border-amber-300 rounded-3xl p-5 sm:p-6 text-amber-950 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in"
           role="alert"
           aria-live="polite"
@@ -381,8 +422,8 @@ export const PatientDashboard: React.FC = () => {
                 </span>
               </div>
               <h2 className="text-lg font-black text-amber-950 mt-1">
-                {reminderInfo.isNew 
-                  ? 'Welcome! You have not completed your first rehabilitation session yet.' 
+                {reminderInfo.isNew
+                  ? t('dashboard.welcome_new', 'Welcome! You have not completed your first rehabilitation session yet.')
                   : 'You have not completed a rehab session today.'}
               </h2>
               <p className="text-xs sm:text-sm text-amber-900 font-medium mt-0.5">
@@ -397,7 +438,7 @@ export const PatientDashboard: React.FC = () => {
               type="button"
               className="touch-target px-5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-black text-sm transition-all shadow-sm flex items-center gap-2 cursor-pointer"
             >
-              <span>Start Session Now</span>
+              <span>{t('dashboard.start_session_now', 'Start Session Now')}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
@@ -415,9 +456,9 @@ export const PatientDashboard: React.FC = () => {
 
       {/* 3. Top Stats & Today's Prescription Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Stat Card: Repetition Completion Rate (Defaults cleanly to 0 for new patients) */}
-        <section className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-slate-200 shadow-md flex flex-col justify-between" aria-label="Repetition Completion Rate">
+
+        {/* Stat Card: Weekly Adherence (Requirement 5) */}
+        <section className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-slate-200 shadow-md flex flex-col justify-between" aria-label="Weekly Adherence">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-bold text-slate-500 uppercase tracking-wider">
@@ -429,31 +470,30 @@ export const PatientDashboard: React.FC = () => {
             </div>
 
             <div className="flex items-baseline gap-3">
-              <span className="text-5xl font-black text-slate-900">{completionRate}%</span>
-              <span className={`text-xs sm:text-sm font-bold px-2.5 py-1 rounded-full border flex items-center gap-1 ${
-                completionRate > 0 
-                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200' 
-                  : 'text-slate-600 bg-slate-100 border-slate-200'
-              }`}>
-                <TrendingUp className="w-3.5 h-3.5" /> 
-                {completionRate > 0 ? 'Live Synced' : 'No Sessions Yet'}
+              <span className="text-5xl font-black text-slate-900">{weeklyAdherence}%</span>
+              <span className={`text-xs sm:text-sm font-bold px-2.5 py-1 rounded-full border flex items-center gap-1 ${weeklyAdherence > 0
+                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                : 'text-slate-600 bg-slate-100 border-slate-200'
+                }`}>
+                <TrendingUp className="w-3.5 h-3.5" />
+                {weeklyAdherence > 0 ? t('dashboard.live_synced', 'Live Synced') : t('dashboard.no_sessions_yet', 'No Sessions Yet')}
               </span>
             </div>
 
             <p className="text-slate-600 text-base font-semibold mt-3">
-              {completionRate}% of prescribed reps completed this week
+              {t('dashboard.prescribed_completed_percent', { percent: weeklyAdherence, defaultValue: '{{percent}}% of prescribed sessions completed this week' })}
             </p>
           </div>
 
           <div className="mt-6 space-y-2">
             <div className="flex justify-between text-xs font-bold text-slate-500">
-              <span>{totalRepsCompleted} reps completed</span>
-              <span>Goal: {totalRepsPrescribed} reps</span>
+              <span>{t('dashboard.completed_sessions', { completed: completedSessionsThisWeek, prescribed: prescribedSessionsThisWeek, defaultValue: '{{completed}} of {{prescribed}} sessions completed' })}</span>
+              <span>{t('dashboard.goal_sessions', { prescribed: prescribedSessionsThisWeek, defaultValue: 'Goal: {{prescribed}} sessions' })}</span>
             </div>
             <div className="w-full bg-slate-100 h-4 rounded-full overflow-hidden p-0.5 border border-slate-200">
-              <div 
-                className="bg-teal-600 h-full rounded-full transition-all duration-500" 
-                style={{ width: `${Math.min(100, completionRate)}%` }}
+              <div
+                className="bg-teal-600 h-full rounded-full transition-all duration-500"
+                style={{ width: `${Math.min(100, weeklyAdherence)}%` }}
               />
             </div>
           </div>
@@ -468,35 +508,35 @@ export const PatientDashboard: React.FC = () => {
                   <Target className="w-5 h-5" />
                 </div>
                 <div>
-                  <span className="text-xs font-bold text-sky-700 uppercase tracking-wider block">Prescribed Regimen</span>
-                  <h2 className="text-2xl font-black text-slate-900 leading-tight">Today's Prescription</h2>
+                  <span className="text-xs font-bold text-sky-700 uppercase tracking-wider block">{t('dashboard.prescribed_regimen', 'Prescribed Regimen')}</span>
+                  <h2 className="text-2xl font-black text-slate-900 leading-tight">{t('dashboard.todays_prescription', "Today's Prescription")}</h2>
                 </div>
               </div>
               <span className="bg-sky-100 text-sky-900 text-xs sm:text-sm font-bold px-3 py-1 rounded-full border border-sky-300">
-                {prescription.frequency_per_week}x Per Week
+                {t('dashboard.per_week', { freq: prescription.frequency_per_week, defaultValue: '{{freq}}x Per Week' })}
               </span>
             </div>
 
             {/* Exercise Details Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4">
               <div className="bg-sky-50/60 p-3.5 rounded-2xl border border-sky-100">
-                <div className="text-xs font-bold text-slate-500">Exercise</div>
+                <div className="text-xs font-bold text-slate-500">{t('dashboard.exercise', 'Exercise')}</div>
                 <div className="text-base font-black text-slate-900 mt-0.5">{exerciseNameFormatted}</div>
               </div>
 
               <div className="bg-sky-50/60 p-3.5 rounded-2xl border border-sky-100">
-                <div className="text-xs font-bold text-slate-500">Target Angle</div>
+                <div className="text-xs font-bold text-slate-500">{t('dashboard.target_angle', 'Target Angle')}</div>
                 <div className="text-base font-black text-teal-700 mt-0.5">{prescription.target_angle}°</div>
               </div>
 
               <div className="bg-sky-50/60 p-3.5 rounded-2xl border border-sky-100">
-                <div className="text-xs font-bold text-slate-500">Sets</div>
-                <div className="text-base font-black text-slate-900 mt-0.5">{prescription.sets} Sets</div>
+                <div className="text-xs font-bold text-slate-500">{t('dashboard.sets', 'Sets')}</div>
+                <div className="text-base font-black text-slate-900 mt-0.5">{prescription.sets}</div>
               </div>
 
               <div className="bg-sky-50/60 p-3.5 rounded-2xl border border-sky-100">
-                <div className="text-xs font-bold text-slate-500">Reps per Set</div>
-                <div className="text-base font-black text-slate-900 mt-0.5">{prescription.reps} Reps</div>
+                <div className="text-xs font-bold text-slate-500">{t('dashboard.reps_per_set', 'Reps per Set')}</div>
+                <div className="text-base font-black text-slate-900 mt-0.5">{prescription.reps}</div>
               </div>
             </div>
 
@@ -505,16 +545,16 @@ export const PatientDashboard: React.FC = () => {
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-sm text-slate-700 flex items-start gap-2.5">
                 <Info className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-slate-900 font-bold">Clinical Note:</strong> {prescription.notes}
+                  <strong className="text-slate-900 font-bold">{t('dashboard.clinical_note', 'Clinical Note:')}</strong> {prescription.notes}
                 </div>
               </div>
             )}
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <span>Prescribed by {assignedClinician.name}</span>
+            <span>{t('dashboard.prescribed_by', { name: assignedClinician.name, defaultValue: `Prescribed by ${assignedClinician.name}` })}</span>
             <span className="font-semibold text-emerald-700 flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Ready for session
+              <CheckCircle2 className="w-3.5 h-3.5" /> {t('dashboard.ready_session', 'Ready for session')}
             </span>
           </div>
         </section>
@@ -527,21 +567,21 @@ export const PatientDashboard: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-teal-600" />
-              <h2 className="text-2xl font-black text-slate-900">Range of Motion (ROM) Trend</h2>
+              <h2 className="text-2xl font-black text-slate-900">{t('dashboard.rom_trend', 'Range of Motion (ROM) Trend')}</h2>
             </div>
             <p className="text-slate-500 text-sm font-medium">
               {romHistory.length > 0
-                ? `Peak extension angle achieved across recorded rehabilitation sessions (${romHistory.length} Sessions)`
-                : 'No rehabilitation sessions recorded yet for this patient.'}
+                ? t('dashboard.peak_angle_achieved', { count: romHistory.length, defaultValue: `Peak extension angle achieved across recorded rehabilitation sessions (${romHistory.length} Sessions)` })
+                : t('dashboard.no_sessions_recorded', 'No rehabilitation sessions recorded yet for this patient.')}
             </p>
           </div>
           {romHistory.length > 0 && (
             <div className="flex items-center gap-4 text-xs font-bold">
               <span className="flex items-center gap-1.5 text-slate-700">
-                <span className="w-3.5 h-3.5 rounded-full bg-teal-600 inline-block" /> Measured Angle (°)
+                <span className="w-3.5 h-3.5 rounded-full bg-teal-600 inline-block" /> {t('dashboard.measured_angle', 'Measured Angle (°)')}
               </span>
               <span className="flex items-center gap-1.5 text-amber-700">
-                <span className="w-3.5 h-1 bg-amber-500 inline-block" /> Prescribed Target ({prescription.target_angle}°)
+                <span className="w-3.5 h-1 bg-amber-500 inline-block" /> {t('dashboard.prescribed_target', { target: prescription.target_angle, defaultValue: `Prescribed Target (${prescription.target_angle}°)` })}
               </span>
             </div>
           )}
@@ -554,9 +594,9 @@ export const PatientDashboard: React.FC = () => {
               <Activity className="w-7 h-7" />
             </div>
             <div className="max-w-md space-y-1">
-              <h3 className="text-lg font-black text-slate-900">No Sessions Recorded Yet</h3>
+              <h3 className="text-lg font-black text-slate-900">{t('dashboard.no_sessions_yet', 'No Sessions Yet')}</h3>
               <p className="text-xs sm:text-sm text-slate-600 font-medium">
-                Your joint angle telemetry and Range of Motion chart will automatically plot here as you complete workouts.
+                {t('dashboard.plot_explanation', 'Your joint angle telemetry and Range of Motion chart will automatically plot here as you complete workouts.')}
               </p>
             </div>
             <button
@@ -564,7 +604,7 @@ export const PatientDashboard: React.FC = () => {
               type="button"
               className="touch-target px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-black shadow transition-all flex items-center gap-2 cursor-pointer mt-2"
             >
-              <Play className="w-4 h-4 fill-white" /> Start First Session
+              <Play className="w-4 h-4 fill-white" /> {t('dashboard.start_first_session', 'Start First Session')}
             </button>
           </div>
         ) : (
@@ -572,21 +612,21 @@ export const PatientDashboard: React.FC = () => {
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={romHistory} margin={{ top: 10, right: 20, left: -10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis 
-                  dataKey="date" 
-                  stroke="#64748b" 
-                  fontSize={13} 
-                  fontWeight={600} 
-                  tickLine={false} 
+                <XAxis
+                  dataKey="date"
+                  stroke="#64748b"
+                  fontSize={13}
+                  fontWeight={600}
+                  tickLine={false}
                 />
-                <YAxis 
-                  domain={[60, 180]} 
-                  stroke="#64748b" 
-                  fontSize={13} 
-                  fontWeight={600} 
-                  tickFormatter={(val) => `${val}°`} 
+                <YAxis
+                  domain={[60, 180]}
+                  stroke="#64748b"
+                  fontSize={13}
+                  fontWeight={600}
+                  tickFormatter={(val) => `${val}°`}
                 />
-                <Tooltip 
+                <Tooltip
                   content={({ active, payload }) => {
                     if (active && payload && payload.length) {
                       const data = payload[0].payload;
@@ -604,20 +644,20 @@ export const PatientDashboard: React.FC = () => {
                     return null;
                   }}
                 />
-                <ReferenceLine 
-                  y={prescription.target_angle} 
-                  stroke="#f59e0b" 
-                  strokeDasharray="5 5" 
-                  strokeWidth={2} 
-                  label={{ value: `Goal: ${prescription.target_angle}°`, fill: '#b45309', fontSize: 12, position: 'top' }} 
+                <ReferenceLine
+                  y={prescription.target_angle}
+                  stroke="#f59e0b"
+                  strokeDasharray="5 5"
+                  strokeWidth={2}
+                  label={{ value: `Goal: ${prescription.target_angle}°`, fill: '#b45309', fontSize: 12, position: 'top' }}
                 />
-                <Line 
-                  type="monotone" 
-                  dataKey="romAngle" 
-                  stroke="#0d9488" 
-                  strokeWidth={4} 
-                  dot={{ r: 6, fill: '#0d9488', stroke: '#ffffff', strokeWidth: 2 }} 
-                  activeDot={{ r: 9, fill: '#0f766e', stroke: '#ffffff', strokeWidth: 3 }} 
+                <Line
+                  type="monotone"
+                  dataKey="romAngle"
+                  stroke="#0d9488"
+                  strokeWidth={4}
+                  dot={{ r: 6, fill: '#0d9488', stroke: '#ffffff', strokeWidth: 2 }}
+                  activeDot={{ r: 9, fill: '#0f766e', stroke: '#ffffff', strokeWidth: 3 }}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -644,7 +684,7 @@ export const PatientDashboard: React.FC = () => {
       {/* 5. Practitioner Connect Section */}
       <section className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-slate-200 shadow-md" aria-label="Practitioner Connect">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          
+
           <div className="flex items-start sm:items-center gap-4">
             <div className="w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-2xl border-2 border-emerald-300 shrink-0">
               {assignedClinician.name.split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('') || 'DR'}
@@ -678,6 +718,16 @@ export const PatientDashboard: React.FC = () => {
             </button>
 
             <button
+              onClick={() => setVideoModalOpen(true)}
+              type="button"
+              className="touch-target px-5 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-base font-extrabold shadow-md hover:shadow transition-all flex items-center justify-center gap-2 focus:ring-4 focus:ring-indigo-300 cursor-pointer"
+              aria-label="Start Video Call"
+            >
+              <Video className="w-5 h-5" />
+              <span>Start Video Call</span>
+            </button>
+
+            <button
               onClick={() => setAppointmentModalOpen(true)}
               type="button"
               className="touch-target px-6 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white text-base font-extrabold shadow-md hover:shadow transition-all flex items-center justify-center gap-2 focus:ring-4 focus:ring-teal-300 cursor-pointer"
@@ -686,7 +736,7 @@ export const PatientDashboard: React.FC = () => {
               <Calendar className="w-5 h-5" />
               <span>Book Appointment</span>
             </button>
-            
+
             <button
               onClick={() => setPaymentModalOpen(true)}
               type="button"
@@ -732,6 +782,15 @@ export const PatientDashboard: React.FC = () => {
         clinicianId={assignedClinician.id || 'c-001'}
       />
 
+      <VideoCallModal
+        isOpen={isVideoModalOpen}
+        onClose={() => setVideoModalOpen(false)}
+        roomName={`Neuroflex_Call_${effectivePatientId}_${assignedClinician.id || 'c-001'}`}
+        userName={patientDisplayName}
+      />
+
     </main>
   );
 };
+
+export default PatientDashboard;

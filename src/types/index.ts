@@ -1,5 +1,17 @@
 export type UserRole = 'patient' | 'clinician';
-export type ExerciseType = 'knee_extension' | 'shoulder_raise';
+export type ExerciseType = 'knee_extension' | 'shoulder_raise' | 'ankle_mobility' | 'leg_raise';
+
+export type ConditionCategory = 'stroke' | 'orthopedic' | 'sports_injury' | 'post_surgery';
+
+export type PrimaryInjury =
+  | 'stroke_knee'
+  | 'stroke_shoulder'
+  | 'ortho_knee_pain'
+  | 'ortho_ankle_injury'
+  | 'sports_ankle_twist'
+  | 'sports_leg_raise'
+  | 'post_surgery_knee';
+
 export type AppointmentStatus = 'pending' | 'confirmed' | 'completed' | 'cancelled';
 
 export interface UserProfile {
@@ -15,6 +27,8 @@ export interface PatientProfile {
   user_id: string;
   date_of_birth?: string | null;
   condition?: string | null;
+  condition_category?: ConditionCategory | null;
+  primary_injury?: PrimaryInjury | null;
   assigned_clinician_id?: string | null;
 }
 
@@ -81,16 +95,17 @@ export interface AuthContextType {
   loading: boolean;
   isDemoMode: boolean;
   isSupabaseConfigured: boolean;
-  signIn: (email: string, password: string, role?: UserRole) => Promise<{ error: string | null }>;
+  signIn: (email: string, password: string, role?: UserRole) => Promise<{ error: string | null; needsEmailVerification?: boolean }>;
   signUp: (
     email: string,
     password: string,
     role: UserRole,
     fullName?: string,
     assignedClinicianId?: string
-  ) => Promise<{ error: string | null }>;
+  ) => Promise<{ error: string | null; needsEmailVerification?: boolean }>;
   signOut: () => Promise<void>;
   switchDemoUser: (role: UserRole) => void;
+  confirmDemoVerification?: (email?: string) => Promise<boolean>;
 }
 
 export type GatewayType = 'razorpay' | 'stripe' | 'paypal';

@@ -13,6 +13,7 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email TEXT,
   role TEXT NOT NULL CHECK (role IN ('patient', 'clinician')),
   full_name TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
@@ -433,26 +434,68 @@ RETURNS TRIGGER AS $$
 DECLARE
   user_role TEXT;
   user_name TEXT;
+  raw_clinician_id TEXT;
+  assigned_id UUID;
 BEGIN
   user_role := COALESCE(NEW.raw_user_meta_data->>'role', 'patient');
   user_name := COALESCE(NEW.raw_user_meta_data->>'full_name', split_part(NEW.email, '@', 1));
+  raw_clinician_id := NEW.raw_user_meta_data->>'assigned_clinician_id';
 
   -- 1. Insert into public.profiles
-  INSERT INTO public.profiles (id, role, full_name, created_at)
-  VALUES (NEW.id, user_role, user_name, timezone('utc'::text, now()))
+  INSERT INTO public.profiles (id, email, role, full_name, created_at)
+  VALUES (NEW.id, NEW.email, user_role, user_name, timezone('utc'::text, now()))
   ON CONFLICT (id) DO UPDATE
   SET
-    role = EXCLUDED.role,
-    full_name = EXCLUDED.full_name;
+    email = COALESCE(EXCLUDED.email, public.profiles.email),
+    role = COALESCE(EXCLUDED.role, public.profiles.role),
+    full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name);
 
   -- 2. Insert into respective profile table
   IF user_role = 'patient' THEN
-    INSERT INTO public.patient_profiles (user_id)
-    VALUES (NEW.id)
-    ON CONFLICT (user_id) DO NOTHING;
+    assigned_id := NULL;
+    IF raw_clinician_id IS NOT NULL AND raw_clinician_id <> '' AND raw_clinician_id <> 'c-001' THEN
+      BEGIN
+        assigned_id := raw_clinician_id::UUID;
+      EXCEPTION WHEN OTHERS THEN
+        assigned_id := NULL;
+      END;
+    END IF;
+
+    INSERT INTO public.patient_profiles (user_id, assigned_clinician_id, condition)
+    VALUES (NEW.id, assigned_id, 'Post-Stroke Motor Rehabilitation')
+    ON CONFLICT (user_id) DO UPDATE
+    SET
+      assigned_clinician_id = COALESCE(EXCLUDED.assigned_clinician_id, public.patient_profiles.assigned_clinician_id);
+
+    IF assigned_id IS NOT NULL THEN
+      INSERT INTO public.prescriptions (
+        patient_id,
+        clinician_id,
+        exercise_type,
+        target_angle,
+        sets,
+        reps,
+        frequency_per_week,
+        notes
+      ) VALUES (
+        NEW.id,
+        assigned_id,
+        'knee_extension',
+        110,
+        3,
+        10,
+        5,
+        'Focus on full terminal extension with a 2-second isometric pause.'
+      ) ON CONFLICT DO NOTHING;
+    END IF;
+
   ELSIF user_role = 'clinician' THEN
-    INSERT INTO public.clinician_profiles (user_id)
-    VALUES (NEW.id)
+    INSERT INTO public.clinician_profiles (user_id, credentials, specialty)
+    VALUES (
+      NEW.id,
+      'Board Certified Neurologic Specialist (NCS)',
+      'Post-Stroke Motor Neuro-Rehabilitation'
+    )
     ON CONFLICT (user_id) DO NOTHING;
   END IF;
 
